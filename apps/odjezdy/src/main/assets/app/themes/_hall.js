@@ -33,7 +33,7 @@ function makeHall(cfg) {
       const rowH = Math.min(cfg.maxRow || 92, (avail - (groups - 1) * gap) / (groups * group));
       const groupH = group * rowH + gap, per = groups * group;
       const deps = api.upcoming();
-      if (!deps.length) T(emptyText(state), W / 2 / s, top + 120, 56, cfg.ink, cfg.font, { align: 'center' });
+      if (!deps.length) T(emptyText(state, api), W / 2 / s, top + 120, 56, cfg.ink, cfg.font, { align: 'center' });
       const pages = pageCount(Math.max(1, Math.ceil(Math.min(deps.length, per * 4) / per))), pg = pageAt(t, 8000, pages);
       const rows = deps.slice(pg * per, pg * per + per);
       if (cfg.band) for (let g = 0; g * group < rows.length; g++) c.rect(30 * s, (top + g * groupH) * s, W - 60 * s, group * rowH * s, cfg.band);

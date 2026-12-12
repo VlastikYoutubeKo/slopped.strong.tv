@@ -16,12 +16,21 @@
   const image = ctx.createImageData(W, H);
   const dst32 = new Uint32Array(image.data.buffer);
   // board.js zapisuje do framebufferu jen změněné řádky (fs.writeSync s offsetem) – převádíme a kreslíme jen ty.
-  let dirty0 = H, dirty1 = 0, frameBuf = null, pending = false;
+  let spans = [], frameBuf = null, pending = false;   // změněné úseky řádků [od, do)
   function present() {
     pending = false;
-    if (!frameBuf || dirty1 <= dirty0) return;
-    const y0 = dirty0, y1 = dirty1;
-    dirty0 = H; dirty1 = 0;
+    if (!frameBuf || !spans.length) return;
+    // každý úsek zvlášť: hodiny nahoře a běžící text dole nesmí znamenat přepočet celé obrazovky
+    spans.sort((a, b) => a[0] - b[0]);
+    const todo = [spans[0]];
+    for (const [y0, y1] of spans.slice(1)) {
+      const last = todo[todo.length - 1];
+      if (y0 <= last[1]) last[1] = Math.max(last[1], y1); else todo.push([y0, y1]);
+    }
+    spans = [];
+    for (const [y0, y1] of todo) blit(y0, y1);
+  }
+  function blit(y0, y1) {
     const src = new Uint32Array(frameBuf.buffer, frameBuf.byteOffset + y0 * STRIDE, (y1 - y0) * W);
     const base = y0 * W;
     // framebuffer je B G R A (LE 0xAARRGGBB), canvas R G B A (LE 0xAABBGGRR): prohodit R a B
@@ -33,8 +42,7 @@
   }
   function markDirty(buf, pos, len) {
     frameBuf = buf;
-    dirty0 = Math.min(dirty0, Math.floor(pos / STRIDE));
-    dirty1 = Math.max(dirty1, Math.min(H, Math.ceil((pos + len) / STRIDE)));
+    spans.push([Math.floor(pos / STRIDE), Math.min(H, Math.ceil((pos + len) / STRIDE))]);
     if (!pending) { pending = true; requestAnimationFrame(present); }
   }
 

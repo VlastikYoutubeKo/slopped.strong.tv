@@ -28,7 +28,7 @@ module.exports={
     for(const [lines,x,align]of labels)lines.forEach((v,i)=>T(v,x,82+i*17,i===2?14:11,WHITE,x===395?300:100,align,LABEL));
     const top=137,gap=12,groups=Math.max(1,Math.floor((h-top-12+gap)/(3*30+gap))),per=groups*3;
     const rowH=(h-top-12-(groups-1)*gap)/per,pg=paginate(api.upcoming(),per,t);
-    if(!pg.items.length){T(emptyText(api.state),w/2,top+160,48,WHITE,w-40,'center');}
+    if(!pg.items.length){T(emptyText(api.state, api),w/2,top+160,48,WHITE,w-40,'center');}
     const fs=Math.min(32,rowH*.83);
     pg.items.forEach((d,i)=>{
       const f=fields(d,api),g=Math.floor(i/3),y0=top+g*(3*rowH+gap)+(i%3)*rowH,y=y0+rowH*.78;

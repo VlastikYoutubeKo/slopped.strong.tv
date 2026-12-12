@@ -54,7 +54,7 @@ function makeBoard(opts) {
       const deps = api.upcoming();
       const top = colY + 18, rowH = opts.rowH || 86, k = rowH / 86, foot = 34, per = Math.max(1, Math.floor((H / s - top - foot) / rowH));
       if (!deps.length) {
-        T(state.lastOk ? 'Žádné odjezdy' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', W / 2 / s, top + 150, 60, P.ink, { font: F.bold, align: 'center' });
+        T(api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'Žádné odjezdy' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', W / 2 / s, top + 150, 60, P.ink, { font: F.bold, align: 'center' });
       }
       const pages = pageCount(Math.max(1, Math.ceil(Math.min(deps.length, per * 4) / per)));
       const pg = pageAt(t, 8000, pages);

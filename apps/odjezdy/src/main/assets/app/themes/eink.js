@@ -24,7 +24,7 @@ module.exports = {
     c.hline(x0, x1, 100 * s, E.ink, Math.max(1, 3 * s));
     const deps = api.upcoming();
     if (!deps.length) {
-      c.text(state.lastOk ? 'V nejbližší době nic neodjíždí' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', x0, 200 * s, { font: F.bold, size: 34 * s, color: E.ink });
+      c.text(api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'V nejbližší době nic neodjíždí' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', x0, 200 * s, { font: F.bold, size: 34 * s, color: E.ink });
       c.text(api.statusText(), x0, 240 * s, { font: F.reg, size: 20 * s, color: E.grey, maxW: x1 - x0 });
       return;
     }

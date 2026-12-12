@@ -117,7 +117,7 @@ function nativeUK(c, t, api) {
   const T = (str, x, y, size, col = AMBER, opt = {}) => c.text(str, x, y, { font: FU.semi, size: size * s, color: col, ...opt });
   if (!deps.length) {
     T(stopLabel(state.cfg.stop), W / 2, 90 * s, 46, DIMA, { align: 'center' });
-    T(state.lastOk ? 'No departures' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', W / 2, 300 * s, 60, AMBER, { align: 'center' });
+    T(api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'No departures' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', W / 2, 300 * s, 60, AMBER, { align: 'center' });
     return c.dotScreen(Math.max(2, Math.floor(W / 420)));
   }
   const urban = deps.slice(0, 20).filter((d) => d.type === 'train' || d.type === 'rail').length < Math.min(deps.length, 20) / 2;

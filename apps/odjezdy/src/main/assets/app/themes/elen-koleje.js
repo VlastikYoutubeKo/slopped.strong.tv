@@ -22,7 +22,7 @@ module.exports = {
     let items = [...byPlat.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'cs', { numeric: true })).map(([p, x]) => ({ ...x, label: p }));
     if (items.length < 2) items = deps.slice(0, 5).map((x) => ({ ...x, label: x.f.plat || (x.f.rail ? '' : '') }));
     const n = Math.max(1, Math.min(items.length, 6)), gap = 8, rowH = (H / s - 12 - (n - 1) * gap) / n;
-    if (!items.length) T(emptyText(state), W / 2 / s, H / 2 / s, 56, GREEN, F.led, { align: 'center' });
+    if (!items.length) T(emptyText(state, api), W / 2 / s, H / 2 / s, 56, GREEN, F.led, { align: 'center' });
     const pitch = Math.max(2, Math.round(W / 400));
     const px = 190, pw = W / s - px - 24, size = Math.min(46, rowH * 0.36);
     items.slice(0, n).forEach(({ f, label }, i) => {

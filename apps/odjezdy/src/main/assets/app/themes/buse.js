@@ -30,13 +30,13 @@ module.exports = {
     m.text('Směr', colDest, L.colHead, 'small', C.DIM);
     m.textRight('Odjezd', colIn, L.colHead, 'small', C.DIM);
 
-    const deps = state.deps.filter((d) => depTime(d) > Date.now() - 30000);
+    const deps = api.upcoming();
     const midY = L.top + Math.floor((m.rows - L.top - L.footerH) / 2) - L.nor;
     if (!state.cfg.stop.ids.length) {
       m.textCenter('Zastávka nenalezena', midY, 'normal', C.AMBER);
       m.textCenter('Stiskni S a vyber zastávku', midY + L.rowH + 2, 'small', C.DIM);
     } else if (!deps.length) {
-      const msg = state.lastOk ? 'V nejbližší době nic neodjíždí' : (state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…');
+      const msg = api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'V nejbližší době nic neodjíždí' : (state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…');
       m.textCenter(msg, midY, 'normal', C.AMBER);
       if (state.error) m.textCenter(fitText(state.error, 'small', W - 4), midY + L.rowH + 2, 'small', C.RED);
     }
@@ -50,7 +50,7 @@ module.exports = {
     const MIN_PER_PAGE = 0, MAX_PAGES = 6, PAGE_MS = 8000;
     const pages = [];
     let page = [], used = 0;
-    for (const d of state.deps.filter((x) => depTime(x) > Date.now() - 30000)) {
+    for (const d of api.upcoming()) {
       if (pages.length >= MAX_PAGES) break;
       let notice = depNotice(d), tall = !!notice || hasDelay(d);
       const stillNeeded = Math.max(0, MIN_PER_PAGE - page.length - 1);

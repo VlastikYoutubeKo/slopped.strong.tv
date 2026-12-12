@@ -36,7 +36,7 @@ module.exports = {
     const top = 168 * s, rowH = 62 * s, per = Math.max(1, Math.floor((c.h - top - 46 * s) / rowH));
     const X = { druh: 24, cislo: 118, cil: 228, smer: 690, cas: 940, nast: 1040, kolej: 1108, zp: 1256 };
     if (!deps.length) {
-      T(state.lastOk ? 'ŽÁDNÉ ODJEZDY' : state.error ? 'NELZE NAČÍST ODJEZDY' : 'NAČÍTÁM ODJEZDY…', 24 * s, 260 * s, 46, GREEN, { font: F.semi });
+      T(api.filteredOut() ? 'FILTR SKRYL VŠECHNY ODJEZDY' : state.lastOk ? 'ŽÁDNÉ ODJEZDY' : state.error ? 'NELZE NAČÍST ODJEZDY' : 'NAČÍTÁM ODJEZDY…', 24 * s, 260 * s, 46, GREEN, { font: F.semi });
     }
     const pages = pageCount(Math.max(1, Math.ceil(Math.min(deps.length, per * 4) / per)));
     const pg = pageAt(t, 8000, pages);

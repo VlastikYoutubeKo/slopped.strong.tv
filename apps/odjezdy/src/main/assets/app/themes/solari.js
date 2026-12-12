@@ -50,7 +50,7 @@ module.exports = {
     const deps = api.upcoming();
     const rowH = th + 14 * s, first = top + 14 * s;
     if (!deps.length) {
-      flap(state.lastOk ? 'ŽÁDNÉ ODJEZDY' : state.error ? 'BEZ SPOJENÍ' : 'NAČÍTÁM', COLS.dest, colD, first, S.white);
+      flap(api.filteredOut() ? 'FILTR SKRYL VŠE' : state.lastOk ? 'ŽÁDNÉ ODJEZDY' : state.error ? 'BEZ SPOJENÍ' : 'NAČÍTÁM', COLS.dest, colD, first, S.white);
       c.text(api.statusText(), x0, c.h - 14 * s, { font: FONT, size: 20 * s, color: S.dim, maxW: x1 - x0 });
       return;
     }

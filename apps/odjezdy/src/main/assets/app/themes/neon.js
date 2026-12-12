@@ -44,7 +44,7 @@ module.exports = {
 
     const deps = api.upcoming();
     if (!deps.length) {
-      glow(c, state.lastOk ? 'Nic neodjíždí' : state.error ? 'Bez spojení' : 'Načítám…', x0, 220 * s, { font: F.bold, size: 44 * s, color: N.cyan });
+      glow(c, api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'Nic neodjíždí' : state.error ? 'Bez spojení' : 'Načítám…', x0, 220 * s, { font: F.bold, size: 44 * s, color: N.cyan });
       c.text(api.statusText(), x0, 262 * s, { font: F.med, size: 22 * s, color: N.dim, maxW: x1 - x0 });
       return;
     }

@@ -25,6 +25,6 @@ function fields(d, api) {
 }
 
 // word-for-word helper: the "no departures" message of the boards
-const emptyText = (state) => (state.lastOk ? 'Žádné odjezdy' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…');
+const emptyText = (state, api) => (api?.filteredOut?.() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'Žádné odjezdy' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…');
 
 module.exports = { fields, emptyText, CAT };

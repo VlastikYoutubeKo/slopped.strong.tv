@@ -9,7 +9,7 @@ if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
 New-Item -ItemType Directory -Force $dst | Out-Null
 
 # Beze zmen: tabule, vektorovy renderer, fonty (BUSE + TTF), index zastavek a regionu, motivy, ikony PID, opentype.js
-foreach ($f in "board.js", "vector.js", "font.json", "stops.json.gz", "regions.json.gz", "VERSION") { Copy-Item "$OsDir\$f" "$dst\$f" }
+foreach ($f in "board.js", "filter.js", "vector.js", "font.json", "stops.json.gz", "regions.json.gz", "VERSION") { Copy-Item "$OsDir\$f" "$dst\$f" }
 foreach ($d in "themes", "fonts", "assets", "vendor") { Copy-Item "$OsDir\$d" "$dst\$d" -Recurse }
 Get-ChildItem $dst -Recurse -File | Where-Object { $_.Extension -in ".md" } | Remove-Item
 

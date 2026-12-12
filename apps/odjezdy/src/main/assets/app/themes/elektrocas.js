@@ -20,7 +20,7 @@ module.exports = {
     T(String(stopLabel(state.cfg.stop)).toUpperCase(), 44, 56, 34, K.white, F.semi, { maxW: W - 260 * s });
     T(hhmm(now), W / s - 44, 56, 38, K.white, F.bold, { align: 'right' });
     const deps = api.upcoming(), top = 90, rowH = 150, gap = 12, per = Math.max(1, Math.floor((H / s - top - 10 + gap) / (rowH + gap)));
-    if (!deps.length) T(emptyText(state), W / 2 / s, top + 150, 56, K.white, F.bold, { align: 'center' });
+    if (!deps.length) T(emptyText(state, api), W / 2 / s, top + 150, 56, K.white, F.bold, { align: 'center' });
     deps.slice(0, per).forEach((d, i) => {
       const f = fields(d, api), y0 = top + i * (rowH + gap), x0 = 20, x1 = W / s - 20, boxW = 230;
       c.rect(x0 * s, y0 * s, (x1 - x0) * s, rowH * s, K.frame);

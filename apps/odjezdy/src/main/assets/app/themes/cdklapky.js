@@ -50,7 +50,7 @@ module.exports = {
       }
     };
     if (!deps.length) {
-      plate(36, 676, top + 8 * s, 62 * s, K.plate, state.lastOk ? 'ŽÁDNÉ ODJEZDY' : state.error ? 'NELZE NAČÍST ODJEZDY' : 'NAČÍTÁM ODJEZDY…', 36);
+      plate(36, 676, top + 8 * s, 62 * s, K.plate, api.filteredOut() ? 'FILTR SKRYL VŠECHNY ODJEZDY' : state.lastOk ? 'ŽÁDNÉ ODJEZDY' : state.error ? 'NELZE NAČÍST ODJEZDY' : 'NAČÍTÁM ODJEZDY…', 36);
       c.text(api.statusText(), 36 * s, c.h - 14 * s, { font: F.reg, size: 14 * s, color: K.dim, maxW: W - 72 * s });
       return;
     }

@@ -56,7 +56,7 @@ module.exports = {
     const area = H - headerH - footerH, per = Math.max(1, Math.floor(area / rowH));
     c.rect(pad, headerH, W - 2 * pad, per * rowH, K.rows);
     if (!deps.length) {
-      T(state.lastOk ? 'V nejbližší době nic neodjíždí' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', pad + 40 * s, headerH + 80 * s, 65, K.white);
+      T(api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'V nejbližší době nic neodjíždí' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', pad + 40 * s, headerH + 80 * s, 65, K.white);
       T(api.statusText(), pad + 40 * s, headerH + 140 * s, 36, K.grey, { font: F.reg, maxW: W - 2 * pad - 80 * s });
     }
     const pages = pageCount(Math.max(1, Math.ceil(Math.min(deps.length, per * 4) / per)));

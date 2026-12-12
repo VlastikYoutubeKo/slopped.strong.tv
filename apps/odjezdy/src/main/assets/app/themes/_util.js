@@ -33,6 +33,7 @@ function emptyMessage(api) {
   if (!state.cfg.stop.ids?.length) return ['Zastávka nenalezena', 'Stiskni S a vyber zastávku'];
   if (state.error && !state.deps.length) return ['Nelze načíst odjezdy', api.statusText()];
   if (!state.lastOk) return ['Načítám odjezdy…', ''];
+  if (api.filteredOut?.()) return ['Filtr skryl všechny odjezdy', 'Klávesa F: upravit filtr'];
   return ['V nejbližší době nic neodjíždí', ''];
 }
 

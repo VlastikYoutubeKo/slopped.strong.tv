@@ -80,7 +80,7 @@ module.exports = {
     const alerts = api.alertLines(), bar = alerts.length ? infoH : 0;
     const per = Math.max(1, Math.floor((H - top - bar) / rowH));
     if (!deps.length) {
-      T(en ? 'No departures' : 'Žádné odjezdy', W / 2, top + 220 * s, 150, K.white, { font: F.bold, align: 'center' });
+      T(api.filteredOut() ? 'Filtr skryl všechny odjezdy' : en ? 'No departures' : 'Žádné odjezdy', W / 2, top + 220 * s, 150, K.white, { font: F.bold, align: 'center' });
       T(en ? 'in next 5 hours.' : 'v následujících 5 hodinách.', W / 2, top + 330 * s, 80, en ? K.grey : K.white, { font: F.bold, align: 'center' });
       T(state.lastOk ? '' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', W / 2, top + 420 * s, 44, K.grey, { align: 'center' });
     }

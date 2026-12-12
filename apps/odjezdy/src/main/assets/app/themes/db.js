@@ -192,7 +192,7 @@ function nativeRender(c, t, api) {
   }
 
   if (!deps.length) {
-    c.text(state.lastOk ? 'Derzeit keine Abfahrten' : (state.error ? 'Keine Verbindung' : 'Lade Abfahrten…'), x0, 260 * s, { font: F.semi, size: 34 * s, color: N.white });
+    c.text(api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'Derzeit keine Abfahrten' : (state.error ? 'Keine Verbindung' : 'Lade Abfahrten…'), x0, 260 * s, { font: F.semi, size: 34 * s, color: N.white });
     c.text(api.statusText(), x0, 300 * s, { font: F.reg, size: 20 * s, color: N.dim, maxW: x1 - x0 });
     return;
   }

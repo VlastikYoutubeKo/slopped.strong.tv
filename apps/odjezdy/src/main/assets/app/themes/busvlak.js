@@ -37,7 +37,7 @@ module.exports = {
       T(f.line, bx + 70, y, 36, col, F.led, { align: 'right' }); T(f.dest, bx + 110, y, 36, col, F.led, { maxW: (pw - 110 - 200) * s });
       T(f.time, bx + pw - 150, y, 36, col, F.led, { align: 'right' }); T(f.plat, bx + pw - 44, y, 34, col, F.led, { align: 'right' });
     });
-    const ts = unit(tx, 'ODJEZDY VLAKŮ', 'TRAIN DEPARTURES', [['Druh', 30], ['Číslo', 128, 'right'], ['Cílová stanice', 150], ['Odjezd', pw - 150, 'right'], ['Kolej', pw - 90, 'right'], ['Zpož.', pw - 30, 'right']], trains, state.lastOk ? 'Dnes vlaky nejedou.' : emptyText(state));
+    const ts = unit(tx, 'ODJEZDY VLAKŮ', 'TRAIN DEPARTURES', [['Druh', 30], ['Číslo', 128, 'right'], ['Cílová stanice', 150], ['Odjezd', pw - 150, 'right'], ['Kolej', pw - 90, 'right'], ['Zpož.', pw - 30, 'right']], trains, state.lastOk && !api.filteredOut() ? 'Dnes vlaky nejedou.' : emptyText(state, api));
     c.rect((tx + pw - 120) * s, (top + 14) * s, 96 * s, 36 * s, K.clock);
     T(hhmm(new Date()), tx + pw - 72, top + 42, 26, K.white, F.led, { align: 'center' });
     ts.forEach(({ f }, i) => {

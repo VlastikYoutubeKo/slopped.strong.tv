@@ -30,7 +30,7 @@ module.exports = {
     c.text('Naar / Opmerkingen', colDest, 132 * s, { font: F.reg, size: 20 * s, color: N.dim });
     c.text('Spoor', x1, 132 * s, { font: F.reg, size: 20 * s, color: N.dim, align: 'right' });
     if (!deps.length) {
-      c.text(state.lastOk ? 'Geen vertrekken' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', x0, 230 * s, { font: F.bold, size: 36 * s, color: N.white });
+      c.text(api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'Geen vertrekken' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', x0, 230 * s, { font: F.bold, size: 36 * s, color: N.white });
       c.text(api.statusText(), x0, 270 * s, { font: F.reg, size: 20 * s, color: N.dim, maxW: x1 - x0 });
       return;
     }

@@ -87,7 +87,7 @@ function nativeSBB(c, t, api) {
 
   const deps = api.upcoming();
   if (!deps.length) {
-    c.text(state.lastOk ? 'Keine Abfahrten' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', x0, 210 * s, { font: FS.bold, size: 36 * s, color: SB.white });
+    c.text(api.filteredOut() ? 'Filtr skryl všechny odjezdy' : state.lastOk ? 'Keine Abfahrten' : state.error ? 'Nelze načíst odjezdy' : 'Načítám odjezdy…', x0, 210 * s, { font: FS.bold, size: 36 * s, color: SB.white });
     c.text(api.statusText(), x0, 250 * s, { font: FS.reg, size: 20 * s, color: SB.dim, maxW: x1 - x0 });
     return;
   }

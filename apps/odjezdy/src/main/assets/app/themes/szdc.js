@@ -16,7 +16,7 @@ module.exports = {
     c.clear(K.bg);
     const T = (str, x, y, size, col, font, o = {}) => c.text(String(str ?? ''), x * s, y * s, { font, size: size * s, color: col, ...o });
     const deps = api.upcoming(), panelH = 220, gap = 14, per = Math.max(1, Math.floor((H / s - 20 + gap) / (panelH + gap)));
-    if (!deps.length) T(emptyText(state), W / 2 / s, H / 2 / s, 56, K.white, F.bold, { align: 'center' });
+    if (!deps.length) T(emptyText(state, api), W / 2 / s, H / 2 / s, 56, K.white, F.bold, { align: 'center' });
     deps.slice(0, per).forEach((d, i) => {
       const f = fields(d, api), y0 = 10 + i * (panelH + gap), x0 = 20, x1 = W / s - 20, boxW = 230;
       c.rect(x0 * s, y0 * s, (x1 - x0) * s, panelH * s, K.frame);

@@ -16,6 +16,7 @@ const updater = require('./updater');
 const system = require('./system');
 const themeUtil = require('./themes/_util');
 const displays = require('./displays');
+const filter = require('./filter');
 
 // An accepted update lives in /var/lib/odjezdy/app; if it is newer than this copy, run that one instead.
 if (!process.argv.includes('--png') && !process.env.ODJEZDY_NO_UPDATE) {
@@ -106,6 +107,17 @@ function fitText(str, size, maxW) {
 const COLORS = {
   amber: [255, 136, 0], dim: [110, 52, 0], red: [254, 30, 20], green: [1, 230, 60], white: [255, 240, 220], blue: [1, 208, 255],
 };
+// lit dots of a glyph as [x, y, x, y, …], worked out once: testing BigInt bits dot by dot on every frame was slow
+// on weak CPUs (32-bit ARM TV box)
+function litDots(g, rows) {
+  const out = [];
+  for (let yy = 0; yy < rows; yy++) {
+    const row = g.bits[yy];
+    if (!row) continue;
+    for (let xx = 0; xx < g.w; xx++) if ((row >> BigInt(g.w - 1 - xx)) & 1n) out.push(xx, yy);
+  }
+  return Uint8Array.from(out);
+}
 class Matrix {
   constructor(cols, rows) { this.cols = cols; this.rows = rows; this.buf = new Uint8Array(cols * rows); }
   clear() { this.buf.fill(0); }
@@ -116,15 +128,10 @@ class Matrix {
     for (const ch of str) {
       const g = glyphOf(f, ch);
       if (x > clipX1) break;
-      for (let yy = 0; yy < f.rows; yy++) {
-        const row = g.bits[yy];
-        if (!row) continue;
-        for (let xx = 0; xx < g.w; xx++) {
-          if ((row >> BigInt(g.w - 1 - xx)) & 1n) {
-            const px = x + xx;
-            if (px >= clipX0 && px <= clipX1) this.set(px, y + yy, c);
-          }
-        }
+      const dots = g.dots || (g.dots = litDots(g, f.rows));
+      for (let i = 0; i < dots.length; i += 2) {
+        const px = x + dots[i];
+        if (px >= clipX0 && px <= clipX1) this.set(px, y + dots[i + 1], c);
       }
       x += g.w + f.spacing;
     }
@@ -432,12 +439,15 @@ class Screen {
     if (!this.prev) { // fresh frame: whole screen in the theme background (gaps between dots, margins)
       for (let o = 0; o + bytes <= frame.length; o += bytes) put(o, bg);
     }
+    // pixel rows touched by this frame, so that flush() does not have to compare the whole screen (slow CPUs)
+    const changed = this.prev ? [] : null;
     for (let y = 0; y < m.rows; y++) {
       for (let x = 0; x < m.cols; x++) {
         const v = m.buf[y * m.cols + x];
         if (this.prev && this.prev[y * m.cols + x] === v) continue;
         const col = v ? pal[v] || pal[1] : unlit;
         const px0 = offX + x * pitch, py0 = offY + y * pitch;
+        if (changed && changed[changed.length - 1]?.[0] !== py0) changed.push([py0, Math.min(this.h, py0 + dot)]);
         for (let dy = 0; dy < dot; dy++) {
           let o = (py0 + dy) * stride + px0 * bytes;
           for (let dx = 0; dx < dot; dx++, o += bytes) put(o, col);
@@ -446,7 +456,11 @@ class Screen {
     }
     this.prev = Uint8Array.from(m.buf);
     const under = pointer.visible ? this.drawCursor(put, bytes) : null;
-    if (this.fd !== null && ownVtActive(true)) this.flush(); // re-check right before writing: after Alt+F2 fbcon has just redrawn tty2
+    // the whole frame is compared when the list of rows is not enough: cursor drawn now or last time, or a skipped write
+    const rows = changed && !under && !this.compareAll ? changed : null;
+    const write = this.fd !== null && ownVtActive(true); // re-check right before writing: after Alt+F2 fbcon has just redrawn tty2
+    if (write) this.flush(rows);
+    this.compareAll = !!under || !write;
     if (under) { under.data.copy(frame, 0, 0, 0); this.restoreCursor(under, bytes); }
   }
   // native mode: copy an RGB canvas (vector theme) into the framebuffer format
@@ -513,7 +527,8 @@ class Screen {
   // Write only the rows that differ from what is already on screen: a full 1280x800x4 frame per tick is
   // ~4 MB, which is slow on emulated VGA (VirtualBox, QEMU TCG). Every ~2 s and after a VT switch the whole
   // frame goes out anyway, in case console text was printed over the framebuffer.
-  flush() {
+  // rows: [[from, to), …] pixel rows that can differ from the screen; null = compare all
+  flush(rows = null) {
     const { stride } = this;
     let frame = this.frame;
     const gain = this.gain ?? 1;
@@ -532,17 +547,22 @@ class Screen {
       perf.write += Date.now() - w0; perf.bytes += frame.length;
       this.lastFullWrite = Date.now();
       this.shown = Buffer.from(frame);
+      this.lastGain = gain;
       return;
     }
-    let y0 = -1;
     const out = (a, b) => { const o = a * stride, n = (b - a) * stride, w0 = Date.now(); fs.writeSync(this.fd, frame, o, n, o); perf.write += Date.now() - w0; perf.bytes += n; frame.copy(this.shown, o, o, o + n); };
-    for (let y = 0; y < this.h; y++) {
-      const o = y * stride;
-      const same = frame.compare(this.shown, o, o + stride, o, o + stride) === 0;
-      if (!same && y0 < 0) y0 = y;
-      else if (same && y0 >= 0) { out(y0, y); y0 = -1; }
+    // a dimmed frame also differs where the brightness changed, not only where dots did
+    for (const [from, to] of (rows && gain >= 0.995 && this.lastGain >= 0.995 ? rows : [[0, this.h]])) {
+      let y0 = -1;
+      for (let y = from; y < to; y++) {
+        const o = y * stride;
+        const same = frame.compare(this.shown, o, o + stride, o, o + stride) === 0;
+        if (!same && y0 < 0) y0 = y;
+        else if (same && y0 >= 0) { out(y0, y); y0 = -1; }
+      }
+      if (y0 >= 0) out(y0, to);
     }
-    if (y0 >= 0) out(y0, this.h);
+    this.lastGain = gain;
   }
   // arrow sprite drawn on top of the frame, the pixels below are restored after the write
   drawCursor(put, bytes) {
@@ -624,12 +644,21 @@ const pickStop = (s) => ({ name: s.name, ids: s.ids, city: s.city, ...(s.source 
 // "Hlavní nádraží" exists in many towns -> show the town unless the name already says it
 // source names have stray commas and missing spaces: "Teplice,,Hlavní nádraží", "Dubí,lázně", "Ústí n.L.hl.n."
 const tidyName = (n) => (typeof n === 'string' ? n.replace(/,+(?=\S)/g, ', ').replace(/\.(?=\p{Ll}{2})/gu, '. ') : n);
+const stopLabels = new Map();
 function stopLabel(s) {
   if (!s) return '';
   s = { ...s, name: tidyName(s.name) };
   if (s.source === 'transitous') return s.city && !s.name.includes(s.city) ? `${s.name} (${s.city})` : s.name;
-  const dupes = loadStops().filter((x) => x.name === s.name).length;
-  return dupes > 1 && s.city && !norm(s.name).includes(norm(s.city).split(' ')[0]) ? `${s.name} (${s.city})` : s.name;
+  // remembered: themes ask for the header on every frame and the index has 43 thousand stops
+  const key = s.name + '\u0000' + (s.city || '');
+  let label = stopLabels.get(key);
+  if (label === undefined) {
+    const dupes = loadStops().filter((x) => x.name === s.name).length;
+    label = dupes > 1 && s.city && !norm(s.name).includes(norm(s.city).split(' ')[0]) ? `${s.name} (${s.city})` : s.name;
+    if (stopLabels.size > 500) stopLabels.clear();
+    stopLabels.set(key, label);
+  }
+  return label;
 }
 // boot-menu presets: [exact stop name, town]
 const PRESETS = [
@@ -1219,11 +1248,17 @@ const platformOf = (d) => {
   // rail data says "Nástupiště 3" / "kolej 5"; boards only show the number
   return String(d.platform).replace(/^(nástupiště|nást\.?|kolej|kol\.?|k\.)\s*/i, '').replace(/\s*\/.*$/, '').trim(); // "Kol. 12" -> "12", "3 / kolej 2" -> "3"
 };
-const upcoming = () => state.deps.filter((d) => depTime(d) > Date.now() - 30000);
+// what the themes show: departures not yet gone that pass the stop's filter and can still be caught on foot (filter.js)
+const upcoming = () => filter.apply(state.deps, filter.prefsFor(state.cfg), { depTime, platformOf });
+// true when there are departures, but the filter hides all of them
+const filteredOut = () => !upcoming().length && filter.isActive(filter.prefsFor(state.cfg)) && state.deps.some((d) => depTime(d) > Date.now());
 function statusText() {
   const pid = state.deps.some((d) => d.provider === 'PID') ? ' · data PID (Golemio)' : ''; // attribution for PID data
-  const src = (isTransitous() ? 'data Transitous · transitous.org/sources'
+  const base = (isTransitous() ? 'data Transitous · transitous.org/sources'
     : state.fallback ? `záložní data Transitous (odjezdy.online: ${state.fallback}) · transitous.org/sources` : 'data odjezdy.online') + pid;
+  // say that the board does not show everything; behind the source when that carries the Transitous attribution
+  const note = filter.summary(filter.prefsFor(state.cfg));
+  const src = (isTransitous() || state.fallback ? [base, note] : [note, base]).filter(Boolean).join(' · ');
   // offline with older data: say clearly how old the shown timetable is
   if ((state.error || state.fromCache) && state.lastOk && !(state.fallback && !state.error)) return `BEZ SPOJENÍ · poslední data ${hhmm(new Date(state.lastOk))}${state.error ? ' (' + state.error + ')' : ''} · ${src}`;
   if (state.error) return `bez spojení (${state.error}) · ${src}`;
@@ -1313,7 +1348,7 @@ const themeApi = {
   providerLabel,
   vector: () => vector,
   state, C, FONTS: FONT_VIEW, textWidth, fitText, faceCovers, wrapText, stopLabel, hhmm, pad2,
-  depTime, minutesTo, platformOf, upcoming, depNotice, hasDelay, delayLabel, delayColor, layout, statusText,
+  depTime, minutesTo, platformOf, upcoming, filteredOut, depNotice, hasDelay, delayLabel, delayColor, layout, statusText,
   paging: () => state.cfg.custom?.paging !== false,
   tickCount: () => state.tickN || 0, // counts display ticks: LED marquees move exactly one dot per tick
   scroller: (cv, o) => scrollerRegister(cv, o), // marquee that keeps moving between theme frames (see scrollers)
@@ -1378,6 +1413,8 @@ function openStart(withCountdown) {
   items.push({ browse: true, label: 'Vybrat podle kraje, okresu a obce…' });
   items.push({ search: true, label: 'Hledat jinou zastávku…' });
   items.push({ world: true, label: 'Hledat ve světě (Transitous)…' });
+  // not while picking for another monitor: the filter screen works on this board's own departures and config
+  if (!(state.editDisplay > 0)) items.push({ filter: true, label: 'Filtr odjezdů a čas docházky…' });
   items.push({ theme: true, label: 'Vzhled tabule: ' + currentTheme().name + ' (vybrat ze seznamu)…' });
   items.push({ settings: true, label: 'Nastavení vzhledu (barva, styl, jas, kurzor)…' });
   if (state.displays.length > 1) items.push({ displays: true, label: `Displeje (${state.displays.length})…` });
@@ -1592,6 +1629,68 @@ function settingsKey(k) {
   else if (k === '\u001b' || k === 'q') openStart(false);
 }
 
+// ---------------------------------------------------------------- departure filter and walking time (filter.js)
+const FILTER_TITLES = { lines: 'Linky', dests: 'Cíle', platforms: 'Nástupiště' };
+function openFilter(back) {
+  state.flt = { id: 'walk', back };
+  state.mode = 'filter';
+}
+function filterRows() {
+  const p = filter.prefsFor(state.cfg), o = filter.options(state.deps, p, { platformOf });
+  const rows = [{ id: 'walk', label: 'Čas docházky', value: p.walk ? `${p.walk} min` : 'nepočítat' }];
+  if (filter.isActive(p)) rows.push({ id: 'reset', label: 'Zrušit filtr', value: '' });
+  for (const g of filter.GROUPS) {
+    if (!o[g].length) continue;
+    rows.push({ id: g, head: true, label: FILTER_TITLES[g] });
+    for (const x of o[g]) rows.push({ id: `${g}:${x.value}`, group: g, item: x.value, label: x.value, value: x.hidden ? 'skryto' : 'ano', hidden: x.hidden });
+  }
+  return rows;
+}
+function filterChange(row, step) {
+  let p = filter.prefsFor(state.cfg);
+  if (row.id === 'walk') p = { ...p, walk: (p.walk + step + filter.MAX_WALK + 1) % (filter.MAX_WALK + 1) };
+  else if (row.id === 'reset') { p = filter.clean({}); state.flt.id = 'walk'; }
+  else if (row.group) p = filter.toggle(p, row.group, row.item);
+  filter.store(state.cfg, p);
+  saveConfig(state.cfg);
+}
+function filterClose() {
+  if (state.flt.back === 'board') state.mode = 'board';
+  else openStart(false);
+}
+function renderFilter(m, t) {
+  const W = m.cols, L = layout(m), f = state.flt, rows = filterRows();
+  // the list changes as departures load: the selection follows the row, not the position
+  const sel = Math.max(0, rows.findIndex((r) => r.id === f.id));
+  f.id = rows[sel].id;
+  m.text(fitText('Filtr odjezdů', 'big', W - 2), 1, 1, 'big', C.AMBER);
+  m.hline(0, W - 1, L.headerLine, C.DIM);
+  const vis = startVisible(m), first = scrollFirst(f, sel, vis, rows.length);
+  rows.slice(first, first + vis).forEach((r, i) => {
+    const y = L.headerLine + 5 + i * L.rowH, on = first + i === sel;
+    if (r.head) { m.text(r.label, 2, y, 'normal', C.DIM); return; }
+    if (on) m.text('>', 2, y, 'normal', C.WHITE);
+    const valueW = textWidth(r.value, 'normal');
+    m.text(fitText(r.label, 'normal', W - valueW - 16), 9, y, 'normal', on ? C.WHITE : r.hidden ? C.DIM : C.AMBER);
+    m.textRight(r.value, W - 2, y, 'normal', r.hidden ? C.RED : on ? C.WHITE : C.DIM);
+    hits.push({ x0: 0, y0: y - 1, x1: W, y1: y + L.rowH - 2, hover: () => { f.id = r.id; }, click: () => { f.id = r.id; filterChange(r, 1); } });
+  });
+  m.text(fitText(`Zobrazí se ${upcoming().length} z ${state.deps.length} · Enter a šipky mění · Esc zpět`, 'small', W - 4), 2, m.rows - L.sm - 1, 'small', C.DIM);
+}
+function filterKey(k) {
+  const rows = filterRows(), sel = Math.max(0, rows.findIndex((r) => r.id === state.flt.id));
+  const move = (dir) => {
+    let i = sel;
+    do i += dir; while (rows[i]?.head);
+    if (rows[i]) state.flt.id = rows[i].id;
+  };
+  if (k === '\u001b[A') move(-1);
+  else if (k === '\u001b[B') move(1);
+  else if (k === '\u001b[C' || k === '\r' || k === ' ') filterChange(rows[sel], 1);
+  else if (k === '\u001b[D') filterChange(rows[sel], rows[sel].id === 'walk' ? -1 : 1);
+  else if (k === '\u001b' || k === 'q') filterClose();
+}
+
 // ---------------------------------------------------------------- worldwide stop search (Transitous)
 let worldTimer = null;
 function worldSearch() {
@@ -1691,6 +1790,7 @@ function pickStart(it) {
   if (it.browse) { openBrowse(); return; }
   if (it.world) { state.mode = 'world'; state.world = { query: '', results: [], sel: 0, busy: false, err: null }; return; }
   if (it.settings) { state.mode = 'settings'; state.setSel = 0; return; }
+  if (it.filter) { openFilter('menu'); return; }
   if (it.update) { openUpdate(true); return; }
   if (it.admin) { state.mode = 'admin'; state.adminMsg = ''; return; }
   if (it.wifi) { openWifi(); return; }
@@ -1756,6 +1856,7 @@ function adminApi() {
       themes: THEMES.map((th) => ({ id: th.id, name: th.name })), memory: Math.round(process.memoryUsage().rss / 1048576) + ' MB', free: freeMb(),
       load: os.loadavg().map((x) => x.toFixed(2)).join(' '), temp: temp(), lastOk: state.lastOk ? new Date(state.lastOk).toLocaleTimeString('cs-CZ') : null,
       gain: Math.round((screen?.gain ?? 1) * 100), displays: (state.displays?.length || 1) + '×', brightness: state.cfg.custom?.brightness ?? 100, schedule: state.cfg.schedule || [],
+      filter: { stop: state.cfg.stop.ids?.[0] || null, walk: filter.prefsFor(state.cfg).walk, options: filter.options(state.deps, filter.prefsFor(state.cfg), { platformOf }) },
     }),
     searchStops: (q) => searchStops(q, 8).map(pickStop),
     logTail: () => { try { const b = fs.readFileSync('/tmp/odjezdy.log'); return b.slice(Math.max(0, b.length - 12000)).toString('utf8'); } catch { return ''; } },
@@ -1768,6 +1869,10 @@ function adminApi() {
       if (b.custom && typeof b.custom === 'object') {
         const br = Number(b.custom.brightness);
         if (Number.isFinite(br)) state.cfg.custom = { ...(state.cfg.custom || {}), brightness: Math.max(10, Math.min(100, Math.round(br))) };
+      }
+      if (b.filter) { // the page says which stop it was made for: the stop may have changed meanwhile
+        if (b.filter.stop !== state.cfg.stop.ids?.[0]) throw new Error('zastávka se mezitím změnila, načti stránku znovu');
+        filter.store(state.cfg, b.filter);
       }
       if (b.schedule) {
         if (!Array.isArray(b.schedule) || b.schedule.length > 20) throw new Error('bad schedule');
@@ -2295,6 +2400,7 @@ function onKey(k) {
   if (state.mode === 'start') return startKey(k);
   if (state.mode === 'browse') return browseKey(k);
   if (state.mode === 'settings') return settingsKey(k);
+  if (state.mode === 'filter') return filterKey(k);
   if (state.mode === 'world') return worldKey(k);
   if (state.mode === 'update') return updateKey(k);
   if (state.mode === 'admin') return adminKey(k);
@@ -2305,6 +2411,7 @@ function onKey(k) {
   if (state.mode === 'board') {
     if (k === 's' || k === 'S' || k === '\r' || k === ' ') openStart(false);
     else if (k === 't' || k === 'T') cycleTheme(1);
+    else if (k === 'f' || k === 'F') openFilter('board');
     else if (k === 'v' || k === 'V') state.perfShow = !state.perfShow; // performance numbers on/off
     else if (k === 'q' || k === 'Q' || k === '\u0003') shutdown(10);
     else if (/^[1-9]$/.test(k) && state.cfg.favorites?.[+k - 1]) chooseStop(state.cfg.favorites[+k - 1]);
@@ -2410,6 +2517,7 @@ function tick() {
   if (state.mode === 'start') renderStart(m, t);
   else if (state.mode === 'browse') renderBrowse(m, t);
   else if (state.mode === 'settings') renderSettings(m, t);
+  else if (state.mode === 'filter') renderFilter(m, t);
   else if (state.mode === 'world') renderWorld(m, t);
   else if (state.mode === 'update') renderUpdate(m, t);
   else if (state.mode === 'admin') renderAdmin(m, t);
@@ -2525,6 +2633,7 @@ async function main() {
     if (args.includes('--install')) { openInstall(); await new Promise((r) => setTimeout(r, 1500)); const step = args[args.indexOf('--install') + 1]; if (step && step !== 'progress' && step !== 'done') { installGo(step); if (step === 'confirm') state.inst.typed = 'AN'; if (step === 'timezone') state.inst.filter = 'eu'; } if (step === 'progress') { state.inst.t0 = Date.now() - 83000; state.inst.step = 'progress'; state.inst.ev = { stage: 'pacstrap', progress: 0.47, message: 'Instaluji balíčky (182 z 391)' }; } if (step === 'done') { state.inst.step = 'done'; state.inst.until = Date.now() + 102000; state.inst.rebooting = true; state.inst.rootPass = 'kbmtrwshec'; } }
     if (args.includes('--wifi')) { openWifi(); await new Promise((r) => setTimeout(r, 1500)); if (args[args.indexOf('--wifi') + 1] === 'pass') { state.wifi.sel = 1; state.wifi.step = 'pass'; state.wifi.pass = 'tajne12'; } }
     if (args.includes('--themes')) { openThemes(); themePreview(Number(args[args.indexOf('--themes') + 1]) || 4); }
+    if (args.includes('--filter')) openFilter('board');
     if (args.includes('--settings')) { state.mode = 'settings'; state.setSel = 1; }
     if (args.includes('--cursor')) { pointer.visible = true; pointer.last = Date.now(); pointer.x = screen.w * 0.42; pointer.y = screen.h * 0.47; }
     if (args.includes('--theme')) state.cfg.theme = args[args.indexOf('--theme') + 1];

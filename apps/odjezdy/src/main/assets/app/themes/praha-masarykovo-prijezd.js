@@ -18,7 +18,7 @@ module.exports={
     T('Pravidelný',1005,96,19,INK,180,'center','FiraSans-SemiBold');T('příjezd',1005,119,19,INK,180,'center','FiraSans-SemiBold');
     T('Zpoždění',1200,96,19,INK,145,'center','FiraSans-SemiBold');T('minut',1200,119,19,INK,145,'center','FiraSans-SemiBold');
     const top=152,gap=16,per=7,rowH=(h-top-13-gap*(per-1))/per,pg=paginate(api.upcoming(),per,t);
-    if(!pg.items.length)T(api.state.lastOk?'Žádné příjezdy':emptyText(api.state),w/2,top+160,46,INK,w-40,'center');
+    if(!pg.items.length)T(api.state.lastOk&&!api.filteredOut()?'Žádné příjezdy':emptyText(api.state, api),w/2,top+160,46,INK,w-40,'center');
     pg.items.forEach((d,i)=>{
       const f=fields(d,api),y0=top+i*(rowH+gap),y=y0+rowH*.79;
       c.rect(12*s,y0*s,c.w-24*s,rowH*s,BAND);
