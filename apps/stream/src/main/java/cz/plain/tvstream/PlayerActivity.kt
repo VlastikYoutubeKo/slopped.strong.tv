@@ -320,23 +320,65 @@ class PlayerActivity : Activity() {
                 Settings.aspect = aspects[(aspects.indexOfFirst { it.first == Settings.aspect } + 1) % aspects.size].first; applyAspect()
             }
         }
-        entries += MenuEntry("Vypnout za", R.drawable.ic_refresh, detail = SleepTimer.label()) {
-            val m = SleepTimer.cycle(this); SleepTimer.onWarn = { msg -> Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
-            Toast.makeText(this, if (m == 0) "Časovač vypnutí zrušen" else "Přehrávání se vypne za $m min", Toast.LENGTH_SHORT).show()
-        }
+        entries += MenuEntry("+15 min do vypnutí", R.drawable.ic_refresh, detail = SleepTimer.label()) { sleepAdd(15) }
+        entries += MenuEntry("Časovač vypnutí…", R.drawable.ic_refresh) { showSleepMenu() }
         entries += MenuEntry("Diagnostika", R.drawable.ic_info, detail = if (Settings.diagnostics) "zapnuto" else "vypnuto") {
             Settings.diagnostics = !Settings.diagnostics; diag.visibility = if (Settings.diagnostics) View.VISIBLE else View.GONE; if (Settings.diagnostics) refreshDiag()
         }
         if (Playback.state == Playback.State.ERROR) entries += MenuEntry("Zkusit znovu", R.drawable.ic_refresh) { Playback.play(item) }
         entries += MenuEntry("Zastavit a zavřít", R.drawable.ic_close, danger = true) { finishing = true; Playback.stop(); finish() }
 
+        showEntries(item.title, item.subtitle, entries)
+    }
+
+    private fun sleepAdd(min: Int) {
+        SleepTimer.onWarn = { msg -> Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
+        Toast.makeText(this, "Přehrávání se vypne za ${SleepTimer.add(this, min)} min", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showSleepMenu() {
+        val e = ArrayList<MenuEntry>()
+        e += MenuEntry("+15 min", R.drawable.ic_add, detail = SleepTimer.label()) { sleepAdd(15); showSleepMenu() }
+        listOf(30, 60, 90, 120).forEach { m -> e += MenuEntry("$m min", 0) { SleepTimer.set(this, m); sleepAdd(0) } }
+        e += MenuEntry("Vlastní čas…", R.drawable.ic_edit) { showSleepPicker() }
+        if (SleepTimer.active) e += MenuEntry("Zrušit časovač", R.drawable.ic_close, danger = true) { SleepTimer.cancel(); Toast.makeText(this, "Časovač vypnutí zrušen", Toast.LENGTH_SHORT).show() }
+        showEntries("Vypnout za", SleepTimer.label(), e)
+    }
+
+    /** Vlastní čas: ▲▼ ±15 min, ◀▶ ±1 min, OK potvrdí. */
+    private fun showSleepPicker() {
+        var minutes = if (SleepTimer.active) SleepTimer.remainingMin else 30
+        val value = label(Typo.DISPLAY, Design.TEXT, 600, mono = true).apply { gravity = Gravity.CENTER }
+        fun refresh() { value.text = "$minutes min" }
+        refresh()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = Design.glass(this@PlayerActivity, Design.R_LG, solid = true); setPadding(dp(40), dp(Sp.XL), dp(40), dp(Sp.XL))
+            addView(label(Typo.TITLE, Design.TEXT, 600).apply { text = "Vypnout za" })
+            addView(value, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(Sp.L) })
+            addView(label(Typo.SMALL, Design.TEXT2, 400).apply { text = "▲▼ ±15 min    ◀▶ ±1 min    OK potvrdit" }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(Sp.L) })
+            isFocusable = true
+            Design.focusable(this, Design.R_LG, 1f)
+            onKey(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT) { code ->
+                minutes = (minutes + when (code) { KeyEvent.KEYCODE_DPAD_UP -> 15; KeyEvent.KEYCODE_DPAD_DOWN -> -15; KeyEvent.KEYCODE_DPAD_RIGHT -> 1; else -> -1 }).coerceIn(1, 720)
+                refresh(); true
+            }
+            setOnClickListener { closeOptions(); SleepTimer.set(this@PlayerActivity, minutes); sleepAdd(0) }
+        }
+        overlay.removeAllViews()
+        overlay.addView(box, FrameLayout.LayoutParams(dp(560), WRAP_CONTENT, Gravity.CENTER))
+        overlay.visibility = View.VISIBLE; optionsOpen = true
+        box.requestFocus()
+    }
+
+    private fun showEntries(title: String, subtitle: String?, entries: List<MenuEntry>) {
         overlay.removeAllViews()
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = Design.glass(this@PlayerActivity, Design.R_LG, solid = true); setPadding(dp(28), dp(Sp.XL), dp(28), dp(22))
             clipChildren = false; clipToPadding = false
         }
-        panel.addView(label(Typo.TITLE, Design.TEXT, 600).apply { text = item.title })
-        item.subtitle?.let { panel.addView(label(Typo.SMALL, Design.TEXT2, 400).apply { text = it }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(2) }) }
+        panel.addView(label(Typo.TITLE, Design.TEXT, 600).apply { text = title })
+        subtitle?.let { panel.addView(label(Typo.SMALL, Design.TEXT2, 400).apply { text = it }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(2) }) }
         var first: View? = null
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         for (e in entries) {

@@ -33,6 +33,13 @@ object SleepTimer {
         if (minutes > 1) warn = Runnable { onWarn?.invoke("Za minutu se přehrávání vypne") }.also { main.postDelayed(it, (minutes - 1) * 60_000L) }
     }
 
+    /** Přidá [minutes] k zbývajícímu času (nebo spustí nový odpočet); strop 12 hodin. Vrací nový zbývající čas. */
+    fun add(ctx: Context, minutes: Int): Int {
+        val total = ((if (active) remainingMin else 0) + minutes).coerceIn(0, 720)
+        set(ctx, total)
+        return total
+    }
+
     /** Další předvolba v pořadí (vypnuto → 15 → 30 … → vypnuto). */
     fun cycle(ctx: Context): Int {
         val cur = if (active) remainingMin else 0
