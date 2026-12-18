@@ -23,7 +23,7 @@ abstract class Screen(val act: MainActivity) {
     open fun onHide() {}
     /** Změnila se knihovna zdrojů (kanály, stav, synchronizace). */
     open fun onLibrary() {}
-    /** Předá fokus dovnitř obsahu (z horní lišty). Vrací false, když není co zaostřit. */
+    /** Předá fokus dovnitř obsahu (z levé lišty). Vrací false, když není co zaostřit. */
     open fun enter(): Boolean = view.requestFocus()
     /** Zpracuje tlačítko Zpět uvnitř obrazovky; false = nechat to na hlavním okně. */
     open fun onBack(): Boolean = false
@@ -33,10 +33,11 @@ abstract class Screen(val act: MainActivity) {
 class MenuEntry(val label: String, val icon: Int = 0, val detail: String? = null, val danger: Boolean = false, val selected: Boolean = false, val onClick: () -> Unit)
 
 /**
- * Hlavní okno: horní navigace (Domů, Živě, Filmy, Seriály, Rádio, Oblíbené, Zdroje, Nastavení), obsah,
+ * Hlavní okno: levá ikonová lišta (Domů, Živě, Filmy, Seriály, Rádio, Oblíbené, Zdroje, Nastavení), obsah,
  * zásobník detailů a překryvné menu. Přehrávání je ve vlastní aktivitě ([PlayerActivity]).
  */
 class MainActivity : Activity() {
+    companion object { const val RAIL_DP = 88 }
     private class Tab(val id: String, val label: String, val icon: Int, val visible: () -> Boolean, val create: () -> Screen) { var view: LinearLayout? = null; var text: TextView? = null; var ic: android.widget.ImageView? = null }
 
     private val main = Handler(Looper.getMainLooper())
@@ -44,8 +45,7 @@ class MainActivity : Activity() {
     private lateinit var tabRow: LinearLayout
     private lateinit var clock: TextView
     private lateinit var healthDot: View
-    private lateinit var miniPlayer: TextView
-    private lateinit var brand: TextView
+    private lateinit var miniPlayer: android.widget.ImageView
     private val miniListener = object : Playback.Listener() {
         override fun onItem(item: PlayItem?) { updateMini() }
         override fun onMode(mode: Playback.Mode) { updateMini() }
@@ -74,10 +74,10 @@ class MainActivity : Activity() {
         Settings.init(this); UserData.init(this); Library.init(this); Playback.init(this)
 
         frame = FrameLayout(this).apply { background = AmbientBackground() }
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(buildBar(), LinearLayout.LayoutParams(MATCH_PARENT, dp(64)))
-        content = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
-        column.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        val column = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        column.addView(buildRail(), LinearLayout.LayoutParams(dp(RAIL_DP), MATCH_PARENT))
+        content = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, dp(Sp.XL), 0, 0) }   // odsazení shora: obsah už nedrží horní lišta
+        column.addView(content, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
         frame.addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         overlay = FrameLayout(this).apply { visibility = View.GONE; setBackgroundColor(Design.withAlpha(Color.BLACK, 0.62f)); isClickable = true }
@@ -104,11 +104,10 @@ class MainActivity : Activity() {
         val it = Playback.item
         val show = it != null && Playback.mode == Playback.Mode.AUDIO && Playback.state != Playback.State.IDLE && Playback.state != Playback.State.ERROR
         miniPlayer.visibility = if (show) View.VISIBLE else View.GONE
-        brand.text = if (show) "" else "TV Stream"   // místo v liště pro tlačítko „právě hraje“
-        if (show) { val np = Playback.nowPlaying; miniPlayer.text = if (np.hasTrack) "${np.artist?.let { a -> "$a – " } ?: ""}${np.trackTitle}" else it!!.title }
+        if (show) { val np = Playback.nowPlaying; miniPlayer.describe("Právě hraje: " + if (np.hasTrack) "${np.artist?.let { a -> "$a – " } ?: ""}${np.trackTitle}" else it!!.title) }
     }
 
-    /** Fokus před odchodem do přehrávače: po návratu se vrací na stejné místo (jinak by skončil na horní liště). */
+    /** Fokus před odchodem do přehrávače: po návratu se vrací na stejné místo (jinak by skončil na levé liště). */
     private var focusBeforePause: View? = null
 
     override fun onResume() { super.onResume(); Playback.listeners += miniListener; updateMini(); Library.start();
@@ -116,7 +115,7 @@ class MainActivity : Activity() {
     override fun onPause() { super.onPause(); focusBeforePause = currentFocus?.takeIf { f -> tabs.none { it.view === f } }; Playback.listeners -= miniListener; main.removeCallbacks(tick); screens[current]?.onHide() }
     override fun onDestroy() { Library.listeners -= libListener; super.onDestroy() }
 
-    // ---------------------------------------------------------------- horní lišta
+    // ---------------------------------------------------------------- levá lišta
 
     private fun defineTabs() {
         fun caps(f: (Caps) -> Boolean) = Library.sources().any { s -> Library.stats.get(s.id)?.caps?.let(f) == true }
@@ -131,33 +130,33 @@ class MainActivity : Activity() {
         tabs += Tab("settings", "Nastavení", R.drawable.ic_settings, { true }) { SettingsScreen(this) }
     }
 
-    private fun buildBar(): View {
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(Sp.XXXL), dp(Sp.S), dp(Sp.XXXL), dp(Sp.S)); clipChildren = false; clipToPadding = false }
-        // značka aplikace
-        val mark = label(Typo.LABEL, Design.accent, 700).also { brand = it }.apply { text = "TV Stream"; letterSpacing = 0.02f }
-        bar.addView(mark)
-        bar.addView(View(this), LinearLayout.LayoutParams(dp(36), 1))
-        tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
-        bar.addView(tabRow, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        healthDot = View(this).apply { background = Design.pill(Design.ERROR, 5f, this@MainActivity); visibility = View.GONE }
-        bar.addView(healthDot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(14) })
-        miniPlayer = label(Typo.SMALL, Design.TEXT, 500).apply {
-            visibility = View.GONE; setPadding(dp(Sp.L), 0, dp(Sp.L), 0); gravity = Gravity.CENTER_VERTICAL; maxWidth = dp(190)
-            compoundDrawablePadding = dp(Sp.S); setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_volume, 0, 0, 0)
-            compoundDrawableTintList = android.content.res.ColorStateList.valueOf(Design.accent)
-            background = TabDrawable(this@MainActivity); Design.focusable(this, Design.R_CTRL, Design.SCALE_FIELD)
-            setOnClickListener { startActivity(Intent(this@MainActivity, PlayerActivity::class.java)) }
-        }
-        bar.addView(miniPlayer, LinearLayout.LayoutParams(WRAP_CONTENT, dp(46)).apply { marginEnd = dp(14) })
+    /**
+     * Levá ikonová lišta (jako TiviMate / YouTube): nahoře hledání, uprostřed karty (ikona + malý popisek),
+     * dole hodiny. Nahoru/dolů mění kartu, doprava vstoupí do obsahu. Karty jsou v posuvném sloupci, aby se
+     * vešly i všechny najednou.
+     */
+    private fun buildRail(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setBackgroundColor(Design.withAlpha(Color.BLACK, 0.30f)); clipChildren = false; clipToPadding = false }
         val search = icon(R.drawable.ic_search, 22, Design.TEXT2).apply {
             setPadding(dp(11), dp(11), dp(11), dp(11)); background = TabDrawable(this@MainActivity)
             Design.focusable(this, Design.R_CTRL); setOnClickListener { push(SearchScreen(this@MainActivity)) }
             describe("Hledat")
         }
-        bar.addView(search, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(Sp.L) })
-        clock = label(Typo.TITLE, Design.TEXT, 500, mono = true)
-        bar.addView(clock)
-        return bar
+        col.addView(search, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(Sp.M); bottomMargin = dp(Sp.XS) })
+        tabRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; clipChildren = false; clipToPadding = false }
+        val scroll = android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = false; clipChildren = false; clipToPadding = false; addView(tabRow, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+        col.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        miniPlayer = icon(R.drawable.ic_volume, 22, Design.accent).apply {
+            visibility = View.GONE; setPadding(dp(11), dp(11), dp(11), dp(11)); background = TabDrawable(this@MainActivity)
+            Design.focusable(this, Design.R_CTRL, Design.SCALE_FIELD)
+            setOnClickListener { startActivity(Intent(this@MainActivity, PlayerActivity::class.java)) }
+        }
+        col.addView(miniPlayer, LinearLayout.LayoutParams(dp(44), dp(44)))
+        healthDot = View(this).apply { background = Design.pill(Design.ERROR, 5f, this@MainActivity); visibility = View.GONE }
+        col.addView(healthDot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { topMargin = dp(Sp.XS); bottomMargin = dp(Sp.XS) })
+        clock = label(Typo.CAPTION, Design.TEXT2, 500, mono = true).apply { gravity = Gravity.CENTER }
+        col.addView(clock, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(Sp.XS); bottomMargin = dp(Sp.M) })
+        return col
     }
 
     private fun refreshTabs() {
@@ -170,7 +169,7 @@ class MainActivity : Activity() {
             for (t in visible) {
                 val v = t.view ?: makeTab(t).also { t.view = it }
                 (v.parent as? ViewGroup)?.removeView(v)
-                tabRow.addView(v, LinearLayout.LayoutParams(WRAP_CONTENT, dp(40)).apply { marginEnd = dp(Sp.XS) })
+                tabRow.addView(v, LinearLayout.LayoutParams(dp(RAIL_DP - 16), dp(50)).apply { topMargin = dp(2); bottomMargin = dp(2) })
             }
             shownTabs = ids
             hadFocus?.view?.requestFocus()
@@ -184,14 +183,15 @@ class MainActivity : Activity() {
     }
 
     private fun makeTab(t: Tab): LinearLayout {
-        // Jen text: aktivní karta je zvýrazněná a podtržená, zaostřená má jemné pozadí.
-        val tx = label(Typo.BODY, Design.TEXT2, 500).apply { text = t.label }
-        t.text = tx; t.ic = null
+        // Ikona s malým popiskem pod ní: aktivní karta má akcentový proužek vlevo, zaostřená jemné pozadí a rámeček.
+        val ic = icon(t.icon, 22, Design.TEXT2)
+        val tx = label(Typo.BADGE, Design.TEXT2, 500).apply { text = t.label; gravity = Gravity.CENTER; maxLines = 1 }
+        t.text = tx; t.ic = ic
         val v = LinearLayout(this)
         v.apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(Sp.L), 0, dp(Sp.L), 0)
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(2), dp(4), dp(2), dp(4))
             background = TabDrawable(this@MainActivity)
-            addView(tx)
+            addView(ic); addView(tx, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(2) })
             describe(t.label)
             // Fokus na kartu přepne obsah (s krátkou prodlevou, ať rychlé procházení kartami nestaví obrazovky).
             Design.focusable(this, Design.R_CTRL, Design.SCALE_FIELD) { f ->
@@ -203,8 +203,8 @@ class MainActivity : Activity() {
                 }
             }
             setOnClickListener { select(t.id, focus = true) }
-            // DOLŮ z karty vstoupí do obsahu.
-            onKey(KeyEvent.KEYCODE_DPAD_DOWN) { select(t.id, focus = true); true }
+            // DOPRAVA z karty vstoupí do obsahu.
+            onKey(KeyEvent.KEYCODE_DPAD_RIGHT) { select(t.id, focus = true); true }
         }
         return v
     }
@@ -213,7 +213,8 @@ class MainActivity : Activity() {
         val active = t.id == current && stack.isEmpty()
         t.view?.isActivated = active
         t.view?.describe(t.label, selected = active)
-        t.text?.setTextColor(if (active || focused) Design.TEXT else Design.TEXT2)
+        val c = if (active || focused) Design.TEXT else Design.TEXT2
+        t.text?.setTextColor(c); t.ic?.setColorFilter(if (active) Design.accent else c)
         t.text?.typeface = Design.ui(this, if (active) 600 else 500)
     }
 
@@ -352,12 +353,12 @@ class MainActivity : Activity() {
                 if (current != "home") select("home", focus = false).also { tabRow.getChildAt(0)?.requestFocus() } else finish()
             }
             screens[current]?.onBack() == true -> {}
-            else -> tabs.firstOrNull { it.id == current }?.view?.requestFocus()   // z obsahu zpět na horní lištu
+            else -> tabs.firstOrNull { it.id == current }?.view?.requestFocus()   // z obsahu zpět na levou lištu
         }
     }
 }
 
-/** Podklad karty v horní liště: v klidu nic, aktivní karta je podtržená akcentem, zaostřená má jemné pozadí a akcentový rámeček. */
+/** Podklad karty v levé liště: v klidu nic, aktivní karta má akcentový proužek vlevo, zaostřená má jemné pozadí a akcentový rámeček. */
 class TabDrawable(ctx: android.content.Context) : android.graphics.drawable.Drawable() {
     private val d = ctx.resources.displayMetrics.density
     private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
@@ -380,8 +381,8 @@ class TabDrawable(ctx: android.content.Context) : android.graphics.drawable.Draw
             line.color = Design.accent; line.strokeWidth = 2f * d; rect.set(bounds); rect.inset(d, d); c.drawRoundRect(rect, r, r, line)
         } else if (active) {
             fill.color = Design.accent
-            val w = bounds.width() * 0.34f
-            c.drawRoundRect(bounds.exactCenterX() - w / 2, bounds.bottom - 5 * d, bounds.exactCenterX() + w / 2, bounds.bottom - 2.5f * d, 2 * d, 2 * d, fill)
+            val h = bounds.height() * 0.44f
+            c.drawRoundRect(bounds.left + 1.5f * d, bounds.exactCenterY() - h / 2, bounds.left + 4.5f * d, bounds.exactCenterY() + h / 2, 2 * d, 2 * d, fill)
         }
     }
     override fun setAlpha(alpha: Int) {}
