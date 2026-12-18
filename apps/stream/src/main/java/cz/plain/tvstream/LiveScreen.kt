@@ -18,7 +18,12 @@ import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
 
 /** Položka panelu skupin. */
-class RailEntry(val id: String, val label: String, val sub: String?, val count: Int, val test: (LiveItem) -> Boolean)
+class RailEntry(val id: String, val label: String, val sub: String?, val count: Int, val test: (LiveItem) -> Boolean) {
+    // Rovnost podle obsahu (ne podle funkce test): po každém výpočtu se panel složí znovu a SimpleAdapter
+    // při shodě jen překreslí řádky na místě. Jinak by se seznam obnovil celý a zaostřená skupina by se ztratila.
+    override fun equals(other: Any?) = other is RailEntry && other.id == id && other.label == label && other.sub == sub && other.count == count
+    override fun hashCode() = id.hashCode()
+}
 
 /** Malé tlačítko v záhlaví obrazovky (řazení, filtry…). */
 fun Context.chip(text: String, icon: Int = 0, onClick: () -> Unit): TextView = label(Typo.SMALL, Design.TEXT, 500).apply {
