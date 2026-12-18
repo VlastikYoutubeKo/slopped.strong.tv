@@ -1,6 +1,11 @@
 package cz.plain.tvstream
 
 import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.drawable.ColorDrawable
+import androidx.media3.ui.PlayerView
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -71,6 +76,9 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     private val groupChip: TextView
     private val timeline: TimelineView
     private val bodyRef: View
+    private lateinit var headRef: View
+    private lateinit var railBoxRef: LinearLayout
+    private lateinit var bodyRailParent: LinearLayout
     // Časová osa jen pro televizi: rádio nemá program po časech, vždy kompaktní seznam.
     private var mode = if (kind == ChannelKind.RADIO) "compact" else Settings.epgMode
     private val railList = RecyclerView(act)
@@ -78,6 +86,21 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     private val listTitle = act.caption("")
     private val empty = act.label(Typo.LABEL, Design.TEXT2, 400, lines = 4).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f); visibility = View.GONE }
     private val detail = Detail()
+
+    // náhled v průvodci (TiviMate): sdílí jediný přehrávač s PlayerActivity
+    private val previewVideo = PlayerView(act).apply { useController = false; setShutterBackgroundColor(Color.BLACK) }
+    private val previewMsg = act.label(Typo.SMALL, Design.TEXT2, 500, lines = 3).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f) }
+    private val guideTop = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
+    private val guideChips = LinearLayout(act).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val groupsPanel = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+    private var groupsOpen = false
+    private var previewStarted = false
+    private var goingFull = false
+    private var pausedByUs = false
+    private val playListener = object : Playback.Listener() {
+        override fun onItem(item: PlayItem?) { attachPreview(); if (mode == "timeline") timeline.rebindVisible(); updatePreviewMsg() }
+        override fun onState(state: Playback.State, error: String?) = updatePreviewMsg()
+    }
 
     private val railAdapter = SimpleAdapter<RailEntry>({ c -> railRow(c) }) { v, e, i -> bindRail(v, e, i) }
     private val adapter = SimpleAdapter<LiveItem>({ c -> ChannelRow(c) }) { v, it, i -> (v as ChannelRow).bind(it) }
@@ -107,9 +130,29 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         queryChip = c.chip("Hledat", R.drawable.ic_search) { searchPrompt() }
         optionsChip = c.chip("Možnosti", R.drawable.ic_sort) { optionsMenu() }
         groupChip = c.chip("", R.drawable.ic_list) { groupMenu() }
-        timeline = TimelineView(act, { item, _ -> Actions.playLive(act, item, visible) }, { it2 -> Actions.channelMenu(act, it2) { adapter.notifyDataSetChanged(); timeline.refresh(); recomputeRailCounts() } })
-        listOf(groupChip, queryChip, optionsChip).forEach { head.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, c.dp(42)).apply { marginStart = c.dp(10) }) }
+        timeline = TimelineView(act, { item, _ -> onGuideOk(item) }, { it2 -> Actions.channelMenu(act, it2) { adapter.notifyDataSetChanged(); timeline.refresh(); recomputeRailCounts() } },
+            embedInfo = false, rowDp = 50, onLeftEdge = { openGroups() }, onFocused = { focusedKey = it.key })
+        headRef = head
+        placeChips(head)
         col.addView(head)
+
+        // průvodce: náhled | řádek s tlačítky + detail pořadu
+        val previewBox = FrameLayout(c).apply {
+            background = ColorDrawable(Color.BLACK)
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, c.dpf(Design.R_STD.toFloat())) }
+        }
+        previewBox.addView(previewVideo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        previewBox.addView(previewMsg, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { setMargins(c.dp(Sp.L), 0, c.dp(Sp.L), 0) })
+        guideTop.setPadding(c.dp(Sp.XL), 0, c.dp(Sp.XL), c.dp(Sp.S))
+        guideTop.addView(previewBox, LinearLayout.LayoutParams(c.dp(336), c.dp(189)))
+        val right = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        right.addView(guideChips, LinearLayout.LayoutParams(MATCH_PARENT, c.dp(40)))
+        val infoBox = LinearLayout(c).apply { background = Design.glass(c, Design.R_CTRL); setPadding(c.dp(Sp.L), c.dp(Sp.M), c.dp(Sp.L), c.dp(Sp.S)) }
+        infoBox.addView(timeline.infoView, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        right.addView(infoBox, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(Sp.S) })
+        guideTop.addView(right, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = c.dp(Sp.L) })
+        col.addView(guideTop, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         // tělo: skupiny | seznam | detail
         val body = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(c.dp(40), 0, c.dp(40), 0); clipChildren = false; clipToPadding = false }
@@ -123,7 +166,11 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         railList.adapter = railAdapter; railList.itemAnimator = null; railList.overScrollMode = View.OVER_SCROLL_NEVER
         railList.clipChildren = true; railList.clipToPadding = false; railList.setPadding(c.dp(Sp.XS), c.dp(6), c.dp(Sp.XS), c.dp(6))
         railBox.addView(railList, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        railBoxRef = railBox
         body.addView(railBox, LinearLayout.LayoutParams(c.dp(204), MATCH_PARENT).apply { marginEnd = c.dp(Sp.S) })
+        bodyRailParent = body
+        groupsPanel.apply { background = Design.glass(c, Design.R_LG, solid = true); visibility = View.GONE; translationX = -c.dp(260).toFloat() }
+        root.addView(groupsPanel, FrameLayout.LayoutParams(c.dp(260), MATCH_PARENT).apply { topMargin = c.dp(Sp.S); bottomMargin = c.dp(Sp.S); marginStart = c.dp(Sp.S) })
 
         val mid = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         listTitle.setPadding(c.dp(14), c.dp(14), 0, c.dp(Sp.S)); mid.addView(listTitle)
@@ -148,12 +195,83 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
 
     private fun applyMode() {
         val tl = mode == "timeline"
+        headRef.visibility = if (tl) View.GONE else View.VISIBLE
         bodyRef.visibility = if (tl) View.GONE else View.VISIBLE
+        guideTop.visibility = if (tl) View.VISIBLE else View.GONE
         timeline.view.visibility = if (tl) View.VISIBLE else View.GONE
+        // seznam skupin: v průvodci výsuvný panel přes obsah, v kompaktním režimu sloupec vlevo
+        (railBoxRef.parent as? ViewGroup)?.removeView(railBoxRef)
+        if (tl) groupsPanel.addView(railBoxRef, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        else { groupsPanel.removeAllViews(); groupsOpen = false; groupsPanel.visibility = View.GONE; bodyRailParent.addView(railBoxRef, 0, LinearLayout.LayoutParams(act.dp(204), MATCH_PARENT).apply { marginEnd = act.dp(Sp.S) }) }
+        placeChips(if (tl) guideChips else (headRef as LinearLayout))
         updateChips()
+        if (tl) { attachPreview(); updatePreviewMsg() }
     }
 
-    private fun toggleMode() {
+    /** Hledat / Možnosti / Skupina: stejné tři čipy, jednou v záhlaví, jednou u náhledu. */
+    private fun placeChips(box: LinearLayout) {
+        listOf(groupChip, queryChip, optionsChip).forEach { (it.parent as? ViewGroup)?.removeView(it) }
+        if (box === guideChips) {
+            (count.parent as? ViewGroup)?.removeView(count)
+            box.addView(count, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        } else if (count.parent == null) (box.getChildAt(0) as? LinearLayout)?.addView(count, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = act.dp(Sp.XS) })
+        listOf(groupChip, queryChip, optionsChip).forEach { box.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, act.dp(40)).apply { marginStart = act.dp(Sp.S) }) }
+    }
+
+    // ---------------------------------------------------------------- náhled a dvojité OK
+
+    /** První OK spustí náhled, druhé na stejném kanálu otevře celou obrazovku. */
+    private fun onGuideOk(item: LiveItem) {
+        val cur = Playback.item
+        if (cur?.liveItem?.key == item.key && Playback.state != Playback.State.IDLE && Playback.state != Playback.State.ERROR) { openFull(); return }
+        Playback.queue = visible
+        Playback.queueIndex = visible.indexOfFirst { it.key == item.key }
+        previewStarted = true
+        Playback.play(Actions.playItemOf(item))
+        attachPreview(); updatePreviewMsg()
+    }
+
+    private fun openFull() {
+        goingFull = true
+        act.startActivity(Intent(act, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_FROM_PREVIEW, true))
+    }
+
+    private fun attachPreview() {
+        val it = Playback.item
+        val show = mode == "timeline" && !isRadio && it?.liveItem != null && it.kind == ChannelKind.TV
+        if (show) { if (previewVideo.player !== Playback.player) previewVideo.player = Playback.player }
+        else if (previewVideo.player != null) previewVideo.player = null
+    }
+
+    private fun updatePreviewMsg() {
+        val it = Playback.item
+        val txt = when {
+            it?.liveItem == null || it.kind != ChannelKind.TV -> "Stiskni OK na kanálu\npro náhled.\nDruhé OK = celá obrazovka"
+            Playback.state == Playback.State.ERROR -> "Kanál se nepodařilo přehrát"
+            Playback.state == Playback.State.LOADING || Playback.state == Playback.State.BUFFERING || Playback.state == Playback.State.IDLE -> "Načítám…"
+            else -> ""
+        }
+        previewMsg.text = txt
+        previewMsg.visibility = if (txt.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun openGroups() {
+        if (groupsOpen || mode != "timeline") return
+        groupsOpen = true
+        groupsPanel.visibility = View.VISIBLE
+        groupsPanel.animate().translationX(0f).setDuration(if (Design.reducedMotion) 0 else 160).start()
+        railList.post { railList.focusItem(railIndex.coerceAtLeast(0)) }
+    }
+
+    private fun closeGroups(focusGuide: Boolean = true) {
+        if (!groupsOpen) return
+        groupsOpen = false
+        main.removeCallbacks(applyRail)
+        groupsPanel.animate().translationX(-act.dp(260).toFloat()).setDuration(if (Design.reducedMotion) 0 else 140).withEndAction { if (!groupsOpen) groupsPanel.visibility = View.GONE }.start()
+        if (focusGuide) timeline.focusFirst(null)
+    }
+
+    private fun toggleModeInternal() {
         mode = if (mode == "timeline") "compact" else "timeline"
         Settings.epgMode = mode
         applyMode()
@@ -167,6 +285,13 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     // ---------------------------------------------------------------- životní cyklus
 
     override fun onShow() {
+        if (!isRadio) {
+            if (playListener !in Playback.listeners) Playback.listeners += playListener
+            goingFull = false
+            if (pausedByUs) { pausedByUs = false; Playback.player.playWhenReady = true }
+            if (focusedKey == null) focusedKey = Playback.item?.liveItem?.key
+            attachPreview(); updatePreviewMsg()
+        }
         subscribeEpg()
         if (!loadedOnce || libVersion != Library.version) recompute(firstTime = !loadedOnce)
         main.post { adapter.notifyItemRangeChanged(0, adapter.itemCount) }   // oblíbené / řazení mohlo být změněno jinde
@@ -175,7 +300,20 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     /** Zúží výpis na jeden zdroj (z karty zdroje). */
     fun showSource(id: String) { filters = Filters(sources = setOf(id)); railIndex = 0; updateChips(); recompute(false) }
 
-    override fun onHide() { subscribed.forEach { it.listeners -= epgListener }; subscribed.clear() }
+    override fun onHide() {
+        subscribed.forEach { it.listeners -= epgListener }; subscribed.clear()
+        if (isRadio) return
+        Playback.listeners -= playListener
+        // Aplikace jde na pozadí (ne do přehrávače): náhled se pozastaví, ať nehraje zvuk a nejede síť.
+        if (!goingFull && previewStarted && Playback.item?.live == true && mode == "timeline") { Playback.player.playWhenReady = false; pausedByUs = true }
+        previewVideo.player = null
+    }
+
+    override fun onLeave() {
+        if (isRadio || !previewStarted) return
+        previewStarted = false; pausedByUs = false
+        if (Playback.item?.kind == ChannelKind.TV) Playback.stop()
+    }
 
     override fun onLibrary() {
         if (libVersion != Library.version) { recompute(false); subscribeEpg() }
@@ -189,6 +327,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     }
 
     override fun onBack(): Boolean {
+        if (groupsOpen) { closeGroups(); return true }
         if (list.hasFocus()) { railList.getChildAt(railIndex.coerceAtLeast(0).coerceAtMost(maxOf(0, railList.childCount - 1)))?.requestFocus(); return true }
         return false
     }
@@ -306,6 +445,10 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         return v
     }
 
+    private fun bindRailKeys(v: View) {
+        v.onKey(KeyEvent.KEYCODE_DPAD_RIGHT) { if (mode == "timeline") { closeGroups(); true } else false }
+    }
+
     private fun bindRail(v: View, e: RailEntry, pos: Int) {
         val ll = v as LinearLayout
         val col = ll.getChildAt(0) as LinearLayout
@@ -314,7 +457,8 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         ll.isActivated = pos == railIndex
         (col.getChildAt(0) as TextView).setTextColor(if (pos == railIndex) Design.TEXT else Design.TEXT2)
         ll.tag = pos
-        ll.setOnClickListener { chooseRail(pos); list.requestFocus() }
+        ll.setOnClickListener { chooseRail(pos); if (mode == "timeline") closeGroups() else list.requestFocus() }
+        bindRailKeys(ll)
     }
 
     private var applyRailPos = 0
@@ -356,7 +500,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         e += MenuEntry("Řazení", R.drawable.ic_sort, detail = sort.label) { sortMenu() }
         e += MenuEntry("Filtry", R.drawable.ic_equalizer, detail = if (filters.active) "zapnuty" else "vypnuty") { filterMenu() }
         if (Library.sources().size > 1) e += MenuEntry("Zdroj", R.drawable.ic_source, detail = when (filters.sources.size) { 0 -> "všechny"; 1 -> Library.sources().firstOrNull { it.id in filters.sources }?.name ?: "1"; else -> "${filters.sources.size}" }) { sourceMenu() }
-        if (!isRadio) e += MenuEntry("Zobrazení", R.drawable.ic_grid, detail = if (mode == "timeline") "časová osa" else "kompaktní") { toggleMode() }
+        if (!isRadio) e += MenuEntry("Zobrazení", R.drawable.ic_grid, detail = if (mode == "timeline") "časová osa" else "kompaktní") { toggleModeInternal() }
         act.showMenu("Možnosti", null, e)
     }
 

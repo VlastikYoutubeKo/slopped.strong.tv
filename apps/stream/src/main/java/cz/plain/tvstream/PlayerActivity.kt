@@ -44,6 +44,8 @@ class PlayerActivity : Activity() {
     private var guideOpen = false
     private lateinit var guide: FrameLayout
     private lateinit var guideList: RecyclerView
+    /** Pravý panel průvodce: program zaostřeného kanálu (TiviMate: seznam kanálů vlevo, rozpis vpravo). */
+    private val guideSched by lazy { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
     private val guideAdapter = SimpleAdapter<LiveItem>({ c -> GuideRow(c) }) { v, it, _ -> (v as GuideRow).bind(it) }
     private var dimmed = false
     private var seekAccum = 0L
@@ -103,8 +105,9 @@ class PlayerActivity : Activity() {
         }
         guide = FrameLayout(this).apply {
             visibility = View.GONE
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Design.withAlpha(Color.BLACK, 0.92f), Design.withAlpha(Color.BLACK, 0.78f), Color.TRANSPARENT))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Design.withAlpha(Color.BLACK, 0.92f), Design.withAlpha(Color.BLACK, 0.84f), Design.withAlpha(Color.BLACK, 0.62f)))
             addView(guideList, FrameLayout.LayoutParams(dp(560), MATCH_PARENT))
+            addView(guideSched, FrameLayout.LayoutParams(dp(560), WRAP_CONTENT, Gravity.CENTER_VERTICAL).apply { marginStart = dp(620) })
         }
 
         root.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -114,7 +117,7 @@ class PlayerActivity : Activity() {
         root.addView(numView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(Sp.XXXL), dp(Sp.XXXL), 0, 0) })
         root.addView(diag, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(dp(Sp.XL), dp(Sp.XL), dp(Sp.XL), 0) })
         root.addView(dimmer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.addView(guide, FrameLayout.LayoutParams(dp(760), MATCH_PARENT, Gravity.START))
+        root.addView(guide, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
         applyAspect()
@@ -152,7 +155,7 @@ class PlayerActivity : Activity() {
             guideOpen -> closeGuide()
             bar.visible && Playback.item?.live == true && false -> bar.hide()
             else -> {
-                val keep = Playback.mode == Playback.Mode.AUDIO && Settings.radioBackground
+                val keep = (Playback.mode == Playback.Mode.AUDIO && Settings.radioBackground) || intent.getBooleanExtra(EXTRA_FROM_PREVIEW, false)
                 finishing = true
                 if (!keep) Playback.stop()
                 finish()
@@ -371,6 +374,28 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private fun bindSched(li: LiveItem) {
+        val box = guideSched
+        box.removeAllViews()
+        box.addView(label(Typo.HEADING, Design.TEXT, 600, lines = 2).apply { text = li.ch.name })
+        val epg = Library.epgOf(li)
+        val t = System.currentTimeMillis()
+        val sched = epg?.schedule(li.ch).orEmpty()
+        val from = sched.firstOrNull { it.isNow(t) }?.start ?: t
+        val list = sched.filter { it.start >= from }.take(7)
+        if (list.isEmpty()) {
+            box.addView(label(Typo.BODY, Design.MUTED, 400, lines = 3).apply { text = "Program není k dispozici." }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(Sp.L) })
+            return
+        }
+        list.forEach { p ->
+            val now = p.isNow(t)
+            val r = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            r.addView(label(Typo.SMALL, if (now) Design.accent else Design.MUTED, 500, mono = true).apply { text = hhmm(p.start) }, LinearLayout.LayoutParams(dp(64), WRAP_CONTENT))
+            r.addView(label(Typo.LABEL, if (now) Design.TEXT else Design.TEXT2, if (now) 600 else 400).apply { text = p.title }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            box.addView(r, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(Sp.M) })
+        }
+    }
+
     private fun closeGuide() { guide.visibility = View.GONE; guideOpen = false; window.decorView.requestFocus() }
 
     /** Řádek průvodce: číslo, název, co právě běží a průběh. OK přepne na kanál. */
@@ -379,6 +404,7 @@ class PlayerActivity : Activity() {
         private var item: LiveItem? = null
         init {
             lead(number, 52)
+            setOnFocusChangeListenerSafe { f -> if (f) item?.let { bindSched(it) } }
             setOnClickListener {
                 val li = item ?: return@setOnClickListener
                 val i = Playback.queue.indexOfFirst { it.key == li.key }
@@ -499,5 +525,5 @@ class PlayerActivity : Activity() {
 
     private fun remaining(p: Program, now: Long): String { val m = ((p.stop - now) / 60_000).coerceAtLeast(0); return if (m >= 60) "zbývá ${m / 60} h ${m % 60} min" else "zbývá $m min" }
 
-    companion object { private const val HIDE_MS = 5000L }
+    companion object { private const val HIDE_MS = 5000L; const val EXTRA_FROM_PREVIEW = "fromPreview" }
 }

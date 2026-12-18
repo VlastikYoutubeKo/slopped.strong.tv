@@ -21,6 +21,8 @@ abstract class Screen(val act: MainActivity) {
     abstract val view: View
     open fun onShow() {}
     open fun onHide() {}
+    /** Uživatel opustil kartu (přepnul jinam); na rozdíl od [onHide] se nevolá při přechodu do přehrávače. */
+    open fun onLeave() {}
     /** Změnila se knihovna zdrojů (kanály, stav, synchronizace). */
     open fun onLibrary() {}
     /** Předá fokus dovnitř obsahu (z levé lišty). Vrací false, když není co zaostřit. */
@@ -228,7 +230,7 @@ class MainActivity : Activity() {
     fun select(id: String, focus: Boolean) {
         val tab = tabs.firstOrNull { it.id == id && it.visible() } ?: tabs.first()
         while (stack.isNotEmpty()) pop(restore = false)
-        if (current != tab.id) screens[current]?.let { it.onHide(); it.view.visibility = View.GONE }
+        if (current != tab.id) screens[current]?.let { it.onLeave(); it.onHide(); it.view.visibility = View.GONE }
         current = tab.id
         val sc = screens.getOrPut(tab.id) { tab.create().also { s -> content.addView(s.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } }
         sc.view.visibility = View.VISIBLE

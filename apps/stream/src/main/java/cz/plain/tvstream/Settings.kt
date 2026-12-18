@@ -28,7 +28,7 @@ object Settings {
 
     // Živé vysílání
     /** „compact“ = tři sloupce, „timeline“ = časová osa. */
-    var epgMode: String get() = s("epgMode", "compact"); set(v) = sp.edit().putString("epgMode", v).apply()
+    var epgMode: String get() = s("epgGuide", "timeline"); set(v) = sp.edit().putString("epgGuide", v).apply()
     var sort: String get() = s("sort", "provider"); set(v) = sp.edit().putString("sort", v).apply()
     var radioSort: String get() = s("radioSort", "provider"); set(v) = sp.edit().putString("radioSort", v).apply()
 
