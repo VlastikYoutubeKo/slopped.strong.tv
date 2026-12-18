@@ -52,7 +52,12 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         section("Vypnutí")
         row("Časovač vypnutí", "Po uplynutí doby se zastaví přehrávání a box se vrátí na úvodní obrazovku, odkud usne sám.", { SleepTimer.label() }) {
             SleepTimer.onWarn = { msg -> c.toast(msg) }
-            c.showMenu("Vypnout za", null, SleepTimer.presets.map { m -> MenuEntry(if (m == 0) "Vypnuto" else "$m min", 0, selected = (m == 0 && !SleepTimer.active)) { SleepTimer.set(c, m); build() } })
+            c.showMenu("Vypnout za", null, SleepTimer.presets.map { m -> MenuEntry(if (m == 0) "Vypnuto" else "$m min", 0, selected = (m == 0 && !SleepTimer.active)) { SleepTimer.set(c, m); build() } } + MenuEntry("Vlastní čas…", R.drawable.ic_edit) {
+                c.askText("Vypnout za (minuty)", "1–720", if (SleepTimer.active) SleepTimer.remainingMin.toString() else "") { s ->
+                    val m = s.trim().toIntOrNull()
+                    if (m == null || m !in 1..720) c.toast("Zadej počet minut od 1 do 720") else { SleepTimer.set(c, m); build() }
+                }
+            })
         }
 
         section("Rádio")
