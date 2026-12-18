@@ -320,6 +320,10 @@ class PlayerActivity : Activity() {
                 Settings.aspect = aspects[(aspects.indexOfFirst { it.first == Settings.aspect } + 1) % aspects.size].first; applyAspect()
             }
         }
+        entries += MenuEntry("Vypnout za", R.drawable.ic_refresh, detail = SleepTimer.label()) {
+            val m = SleepTimer.cycle(this); SleepTimer.onWarn = { msg -> Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
+            Toast.makeText(this, if (m == 0) "Časovač vypnutí zrušen" else "Přehrávání se vypne za $m min", Toast.LENGTH_SHORT).show()
+        }
         entries += MenuEntry("Diagnostika", R.drawable.ic_info, detail = if (Settings.diagnostics) "zapnuto" else "vypnuto") {
             Settings.diagnostics = !Settings.diagnostics; diag.visibility = if (Settings.diagnostics) View.VISIBLE else View.GONE; if (Settings.diagnostics) refreshDiag()
         }
