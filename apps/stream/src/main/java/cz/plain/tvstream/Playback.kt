@@ -61,6 +61,8 @@ object Playback {
         open fun onState(state: State, error: String?) {}
         open fun onNowPlaying(np: NowPlaying) {}
         open fun onDiagnostics() {}
+        /** Při rychlém přepínání kanálů: kanál, na který se přepne, jakmile uživatel přestane mačkat. */
+        open fun onPending(item: PlayItem) {}
     }
 
     private lateinit var app: Context
@@ -100,6 +102,12 @@ object Playback {
     private var retries = 0
     private var audioTimer: Runnable? = null
     private var gen = 0
+    private var job: java.util.concurrent.Future<*>? = null
+    /** Kanál čekající na spuštění (rychlé přepínání ▲▼). */
+    @Volatile var pending: PlayItem? = null; private set
+    private val zapRun = Runnable { pending?.let { play(it) } }
+
+    private const val ZAP_DELAY_MS = 350L
 
     fun init(ctx: Context) { if (!::app.isInitialized) app = ctx.applicationContext }
 
@@ -125,8 +133,23 @@ object Playback {
 
     // ---------------------------------------------------------------- ovládání
 
+    /** Přepnutí o [dir] kanálů ve frontě. Přehrávání se spustí až po krátké pauze v mačkání, takže při rychlém přepínání se nenačítá každý mezikanál. */
+    fun zap(dir: Int) {
+        val q = queue
+        if (q.isEmpty()) return
+        val i = ((queueIndex + dir) % q.size + q.size) % q.size
+        queueIndex = i
+        val p = Actions.playItemOf(q[i])
+        pending = p
+        listeners.forEach { l -> l.onPending(p) }
+        main.removeCallbacks(zapRun)
+        main.postDelayed(zapRun, ZAP_DELAY_MS)
+    }
+
     fun play(it: PlayItem) {
+        main.removeCallbacks(zapRun); pending = null
         val my = ++gen
+        job?.cancel(true); job = null
         stopInternal(keepItem = false)
         item = it
         variant = 0; typeGuess = 0; retries = 0; manualAudio = false
@@ -136,8 +159,9 @@ object Playback {
         setState(State.LOADING)
         listeners.forEach { l -> l.onItem(it); l.onMode(mode); l.onNowPlaying(tracker.current) }
         it.liveItem?.let { li -> UserData.played(li.key, if (it.kind == ChannelKind.RADIO) "radio" else "live") }
-        io.execute {
-            val url = try { it.resolve() } catch (e: Exception) { main.post { if (my == gen) fail(SourceForm.errorText(e)) }; return@execute }
+        job = io.submit {
+            if (my != gen) return@submit
+            val url = try { it.resolve() } catch (e: Exception) { main.post { if (my == gen) fail(SourceForm.errorText(e)) }; return@submit }
             main.post { if (my == gen) startUrl(url) }
         }
     }
@@ -169,7 +193,7 @@ object Playback {
         return when (variant) { 0 -> url; 1 -> base; else -> "$base?profile=matroska" }
     }
 
-    fun stop() { gen++; stopInternal(keepItem = false); listeners.forEach { it.onItem(null) } }
+    fun stop() { gen++; main.removeCallbacks(zapRun); pending = null; job?.cancel(true); job = null; stopInternal(keepItem = false); listeners.forEach { it.onItem(null) } }
 
     private fun stopInternal(keepItem: Boolean) {
         cancelAudioTimer()

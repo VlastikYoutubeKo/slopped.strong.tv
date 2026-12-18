@@ -48,6 +48,7 @@ class PlayerActivity : Activity() {
         override fun onState(state: Playback.State, error: String?) { applyState(state, error) }
         override fun onNowPlaying(np: NowPlaying) { radio.bind(np); updateProgram() }
         override fun onDiagnostics() { if (Settings.diagnostics) refreshDiag() }
+        override fun onPending(item: PlayItem) { bindItem(item); bar.show() }
     }
     private var finishing = false
     private val epgListener: (String?) -> Unit = { bar.bind(); updateProgram() }
@@ -146,6 +147,7 @@ class PlayerActivity : Activity() {
 
     /** Pořad z EPG pro stanici, která nehlásí skladby (nikdy nepřepíše skladbu). */
     private fun updateProgram() {
+        if (Playback.pending != null) return
         val li = Playback.item?.liveItem ?: return
         if (Playback.item?.kind == ChannelKind.RADIO) Playback.setProgram(epg?.now(li.ch)?.title)
     }
@@ -233,13 +235,8 @@ class PlayerActivity : Activity() {
     }
 
     private fun zap(dir: Int) {
-        val q = Playback.queue
-        if (q.isEmpty()) { bar.show(); return }
-        val n = q.size
-        val i = (Playback.queueIndex + dir + n) % n
-        Playback.queueIndex = i
-        Playback.play(Actions.playItemOf(q[i]))
-        bar.show()
+        if (Playback.queue.isEmpty()) { bar.show(); return }
+        Playback.zap(dir)
     }
 
     // ---------------------------------------------------------------- menu možností
@@ -348,7 +345,7 @@ class PlayerActivity : Activity() {
         }
 
         fun bind() {
-            val it = Playback.item ?: return
+            val it = Playback.pending ?: Playback.item ?: return
             logo.bind(it.title, it.logo, Library.client(it.src), 200)
             val q = Playback.queue
             channel.text = if (it.live) listOfNotNull(it.liveItem?.ch?.number?.takeIf { n -> n > 0 }?.toString(), it.title).joinToString("   ") + (if (q.size > 1) "      ${Playback.queueIndex + 1} / ${q.size}" else "")
