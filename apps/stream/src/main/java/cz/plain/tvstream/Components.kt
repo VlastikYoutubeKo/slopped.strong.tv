@@ -148,6 +148,46 @@ class FocusLayoutManager(private val ctx: Context, orientation: Int, private val
     }
 }
 
+/**
+ * Mřížka se stejnou ochranou jako [FocusLayoutManager]: ▲▼ jde o řádek podle pozice v adaptéru, i když cílový
+ * řádek ještě není rozložený (držená šipka), takže fokus neuteče mimo mřížku. Na posledním řádku zůstane.
+ */
+class FocusGridLayoutManager(ctx: Context, private val span: Int) : androidx.recyclerview.widget.GridLayoutManager(ctx, span) {
+    private var rv: RecyclerView? = null
+    private var pendingPos = -1
+    override fun onAttachedToWindow(view: RecyclerView) { super.onAttachedToWindow(view); rv = view }
+    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null; pendingPos = -1 }
+
+    override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+        val parent = rv ?: return null
+        val step = when (direction) { View.FOCUS_DOWN -> span; View.FOCUS_UP -> -span; else -> return null }
+        val owner = parent.findContainingItemView(focused) ?: return null
+        val base = if (pendingPos >= 0) pendingPos else getPosition(owner)
+        if (base == RecyclerView.NO_POSITION) return null
+        var target = base + step
+        if (target < 0) { pendingPos = -1; return null }
+        if (target >= itemCount) {
+            // poslední řádek může být neúplný: přejít na poslední položku, je-li pod aktuálním řádkem ještě řádek
+            if (base / span < (itemCount - 1) / span) target = itemCount - 1 else return owner
+        }
+        val v = findViewByPosition(target)
+        if (v != null && v.isAttachedToWindow && v.height > 0 && v.isFocusable) { pendingPos = -1; return v }
+        pendingPos = target
+        scrollToPosition(target)
+        retry(parent, target, 6)
+        return owner
+    }
+
+    private fun retry(parent: RecyclerView, target: Int, tries: Int) {
+        parent.postOnAnimation {
+            if (pendingPos != target) return@postOnAnimation
+            val v = findViewByPosition(target)
+            if (v != null && v.isAttachedToWindow && v.height > 0 && v.isFocusable) { pendingPos = -1; v.requestFocus() }
+            else if (tries > 0) retry(parent, target, tries - 1) else pendingPos = -1
+        }
+    }
+}
+
 /** ScrollView, který zaostřený prvek plynule vystředí (výchozí skok na okraj na TV nevypadá dobře). */
 class SmoothScrollView(ctx: Context, private val anchor: Float = 0.35f) : ScrollView(ctx) {
     private fun dpPx(v: Int) = (v * resources.displayMetrics.density).toInt()
