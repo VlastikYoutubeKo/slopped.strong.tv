@@ -87,6 +87,54 @@ class SimpleAdapter<T>(private val create: (Context) -> View, private val bind: 
 class FocusLayoutManager(private val ctx: Context, orientation: Int, private val anchor: Float = 0.4f, private val leadDp: Int = 0) :
     LinearLayoutManager(ctx, orientation, false) {
 
+    private var rv: RecyclerView? = null
+    /** Pozice, na kterou se právě přesouvá fokus (když ji držená šipka předběhne rozložení seznamu). */
+    private var pendingPos = -1
+
+    override fun onAttachedToWindow(view: RecyclerView) { super.onAttachedToWindow(view); rv = view }
+    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null; pendingPos = -1 }
+
+    /**
+     * Pohyb fokusu po seznamu řešíme podle pozice v adaptéru, ne podle toho, co je zrovna rozložené.
+     * Výchozí hledání při držené šipce často nenajde další řádek (ještě není vytvořený) a fokus
+     * uskočí mimo seznam, třeba do záhlaví. Na konci seznamu fokus zůstane; na začátku odejde nahoru jako dřív.
+     */
+    override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+        val parent = rv ?: return null
+        val step = when {
+            orientation == VERTICAL && direction == View.FOCUS_DOWN -> 1
+            orientation == VERTICAL && direction == View.FOCUS_UP -> -1
+            orientation == HORIZONTAL && direction == View.FOCUS_RIGHT -> 1
+            orientation == HORIZONTAL && direction == View.FOCUS_LEFT -> -1
+            else -> return null
+        }
+        val owner = parent.findContainingItemView(focused) ?: return null
+        val base = if (pendingPos >= 0) pendingPos else getPosition(owner)
+        if (base == RecyclerView.NO_POSITION) return null
+        val target = base + step
+        if (target < 0) { pendingPos = -1; return null }                 // za začátkem: výchozí chování (odchod ven)
+        if (target >= itemCount) return owner                            // za koncem: zůstat
+        val v = findViewByPosition(target)
+        if (v != null && isViewFullyLaidOut(v)) { pendingPos = -1; return v }
+        pendingPos = target
+        scrollToPosition(target)
+        focusWhenLaidOut(parent, target, 6)
+        return owner
+    }
+
+    /** Řádek se vytvoří až po rozložení; zkusíme to pár snímků po sobě, ať fokus nezůstane viset. */
+    private fun focusWhenLaidOut(parent: RecyclerView, target: Int, tries: Int) {
+        parent.postOnAnimation {
+            if (pendingPos != target) return@postOnAnimation          // mezitím se cíl změnil
+            val v = findViewByPosition(target)
+            if (v != null && isViewFullyLaidOut(v)) { pendingPos = -1; v.requestFocus() }
+            else if (tries > 0) focusWhenLaidOut(parent, target, tries - 1)
+            else pendingPos = -1
+        }
+    }
+
+    private fun isViewFullyLaidOut(v: View) = v.isAttachedToWindow && v.height > 0 && v.isFocusable
+
     override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
         if (!parent.isAttachedToWindow) return false
         val vertical = orientation == VERTICAL
@@ -97,6 +145,46 @@ class FocusLayoutManager(private val ctx: Context, orientation: Int, private val
         else if (vertical) parent.smoothScrollBy(0, delta, Design.EASE, Design.DURATION.toInt())
         else parent.smoothScrollBy(delta, 0, Design.EASE, Design.DURATION.toInt())
         return true
+    }
+}
+
+/**
+ * Mřížka se stejnou ochranou jako [FocusLayoutManager]: ▲▼ jde o řádek podle pozice v adaptéru, i když cílový
+ * řádek ještě není rozložený (držená šipka), takže fokus neuteče mimo mřížku. Na posledním řádku zůstane.
+ */
+class FocusGridLayoutManager(ctx: Context, private val span: Int) : androidx.recyclerview.widget.GridLayoutManager(ctx, span) {
+    private var rv: RecyclerView? = null
+    private var pendingPos = -1
+    override fun onAttachedToWindow(view: RecyclerView) { super.onAttachedToWindow(view); rv = view }
+    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null; pendingPos = -1 }
+
+    override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
+        val parent = rv ?: return null
+        val step = when (direction) { View.FOCUS_DOWN -> span; View.FOCUS_UP -> -span; else -> return null }
+        val owner = parent.findContainingItemView(focused) ?: return null
+        val base = if (pendingPos >= 0) pendingPos else getPosition(owner)
+        if (base == RecyclerView.NO_POSITION) return null
+        var target = base + step
+        if (target < 0) { pendingPos = -1; return null }
+        if (target >= itemCount) {
+            // poslední řádek může být neúplný: přejít na poslední položku, je-li pod aktuálním řádkem ještě řádek
+            if (base / span < (itemCount - 1) / span) target = itemCount - 1 else return owner
+        }
+        val v = findViewByPosition(target)
+        if (v != null && v.isAttachedToWindow && v.height > 0 && v.isFocusable) { pendingPos = -1; return v }
+        pendingPos = target
+        scrollToPosition(target)
+        retry(parent, target, 6)
+        return owner
+    }
+
+    private fun retry(parent: RecyclerView, target: Int, tries: Int) {
+        parent.postOnAnimation {
+            if (pendingPos != target) return@postOnAnimation
+            val v = findViewByPosition(target)
+            if (v != null && v.isAttachedToWindow && v.height > 0 && v.isFocusable) { pendingPos = -1; v.requestFocus() }
+            else if (tries > 0) retry(parent, target, tries - 1) else pendingPos = -1
+        }
     }
 }
 

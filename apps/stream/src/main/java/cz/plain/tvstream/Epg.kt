@@ -21,8 +21,8 @@ class EpgStore(private val backend: Backend, private val cacheDir: File, private
     private class Entry(val programs: List<Program>, val at: Long, val error: String?)
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newFixedThreadPool(3)
-    private val bulkIo = Executors.newSingleThreadExecutor()
+    private val io = Executors.newFixedThreadPool(3, backgroundThreads("epg-io"))
+    private val bulkIo = Executors.newSingleThreadExecutor(backgroundThreads("epg-bulk"))
     private val cache = ConcurrentHashMap<String, Entry>()
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val nowAll = ConcurrentHashMap<String, Program>()
@@ -34,7 +34,13 @@ class EpgStore(private val backend: Backend, private val cacheDir: File, private
 
     /** Posluchači na hlavním vlákně: přibyla data pro kanál (id) nebo pro všechny (null). Více obrazovek může poslouchat zároveň. */
     val listeners = java.util.concurrent.CopyOnWriteArrayList<(String?) -> Unit>()
-    private fun fire(id: String?) { for (l in listeners) l(id) }
+    private var firePending = false
+    private val fireRun = Runnable { firePending = false; if (!stopped) for (l in listeners) l(null) }
+    /** Oznámení „přibyla data“. Hromadné (null) se slučuje: průběh stahování hlásí desítky zpráv a obrazovky by se pořád překreslovaly. */
+    private fun fire(id: String?) {
+        if (id != null) { for (l in listeners) l(id); return }
+        if (!firePending) { firePending = true; main.postDelayed(fireRun, 500) }
+    }
 
     /** Text pro hlavičku průvodce, když se program ještě stahuje. */
     val progressNote: String? get() = if (phase == Phase.LOADING) note.ifBlank { "Stahuji program…" } else null
@@ -45,7 +51,8 @@ class EpgStore(private val backend: Backend, private val cacheDir: File, private
 
     fun start(channels: List<Channel>) {
         main.post(refresher)
-        startBulk(channels)
+        // Hromadný program je těžký (rozbor XMLTV pro desítky tisíc kanálů): nechat nejdřív vykreslit první obrazovku.
+        main.postDelayed({ if (!stopped) startBulk(channels) }, START_DELAY_MS)
     }
 
     /** Hromadný program (Xtream XMLTV). Běží na pozadí s nízkou prioritou, ostatní může dál fungovat bez něj. */
@@ -137,6 +144,12 @@ class EpgStore(private val backend: Backend, private val cacheDir: File, private
 
     companion object {
         private const val TTL = 10 * 60_000L
+        private const val START_DELAY_MS = 4_000L
         private const val RETRY_MS = 60_000L
     }
+}
+
+/** Vlákna na pozadí s nízkou prioritou, ať stahování a rozbor dat nebrzdí vykreslování na slabém boxu. */
+fun backgroundThreads(name: String) = java.util.concurrent.ThreadFactory { r ->
+    Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, name)
 }

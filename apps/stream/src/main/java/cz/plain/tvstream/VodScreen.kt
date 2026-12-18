@@ -83,7 +83,7 @@ class VodScreen(act: MainActivity, private val series: Boolean) : Screen(act) {
         body.addView(catList, LinearLayout.LayoutParams(c.dp(250), MATCH_PARENT))
 
         val span = (c.resources.displayMetrics.widthPixels / c.resources.displayMetrics.density - 250 - 70).let { (it / (136 + 16)).toInt().coerceAtLeast(3) }
-        grid.layoutManager = GridLayoutManager(c, span)
+        grid.layoutManager = FocusGridLayoutManager(c, span)
         grid.adapter = gridAdapter; grid.itemAnimator = null; grid.clipToPadding = false; grid.clipChildren = false
         grid.setPadding(c.dp(10), c.dp(14), c.dp(Sp.XXXL), c.dp(40))
         val frame = android.widget.FrameLayout(c)

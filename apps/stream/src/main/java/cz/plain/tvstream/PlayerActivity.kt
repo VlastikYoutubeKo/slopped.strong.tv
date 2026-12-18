@@ -16,10 +16,13 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 
 /**
  * Přehrávač: video vrstva, rádio vrstva (vizualizér, právě hraje) a společná info lišta. Přehrávač samotný je
@@ -38,8 +41,15 @@ class PlayerActivity : Activity() {
     private lateinit var overlay: FrameLayout
     private lateinit var diag: TextView
     private var optionsOpen = false
+    private var guideOpen = false
+    private lateinit var guide: FrameLayout
+    private lateinit var guideList: RecyclerView
+    private val guideAdapter = SimpleAdapter<LiveItem>({ c -> GuideRow(c) }) { v, it, _ -> (v as GuideRow).bind(it) }
     private var dimmed = false
     private var seekAccum = 0L
+    private val digits = StringBuilder()
+    private lateinit var numView: TextView
+    private val commitDigits = Runnable { commitNumber() }
     private val sp get() = Playback
 
     private val listener = object : Playback.Listener() {
@@ -48,6 +58,7 @@ class PlayerActivity : Activity() {
         override fun onState(state: Playback.State, error: String?) { applyState(state, error) }
         override fun onNowPlaying(np: NowPlaying) { radio.bind(np); updateProgram() }
         override fun onDiagnostics() { if (Settings.diagnostics) refreshDiag() }
+        override fun onPending(item: PlayItem) { bindItem(item); bar.show() }
     }
     private var finishing = false
     private val epgListener: (String?) -> Unit = { bar.bind(); updateProgram() }
@@ -77,18 +88,33 @@ class PlayerActivity : Activity() {
         radio = RadioView(this)
         spinner = ProgressBar(this).apply { isIndeterminate = true; indeterminateTintList = android.content.res.ColorStateList.valueOf(Design.accent); visibility = View.GONE }
         bar = InfoBar()
+        numView = label(Typo.DISPLAY, Design.TEXT, 600, mono = true).apply {
+            visibility = View.GONE; setPadding(dp(22), dp(10), dp(22), dp(10)); background = Design.glass(this@PlayerActivity, Design.R_CTRL, solid = true)
+        }
         dimmer = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f; visibility = View.GONE }
         diag = label(Typo.CAPTION, Design.TEXT, 400, mono = true, lines = 0).apply {
             setPadding(dp(14), dp(10), dp(14), dp(10)); background = Design.glass(this@PlayerActivity, Design.R_CTRL, solid = true); visibility = View.GONE
         }
         overlay = FrameLayout(this).apply { visibility = View.GONE; setBackgroundColor(Design.withAlpha(Color.BLACK, 0.55f)); isClickable = true }
+        guideList = RecyclerView(this).apply {
+            layoutManager = FocusLayoutManager(this@PlayerActivity, LinearLayoutManager.VERTICAL, 0.4f)
+            adapter = guideAdapter; itemAnimator = null; overScrollMode = View.OVER_SCROLL_NEVER
+            clipChildren = false; clipToPadding = false; setPadding(dp(Sp.XL), dp(Sp.L), dp(Sp.M), dp(Sp.L))
+        }
+        guide = FrameLayout(this).apply {
+            visibility = View.GONE
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Design.withAlpha(Color.BLACK, 0.92f), Design.withAlpha(Color.BLACK, 0.78f), Color.TRANSPARENT))
+            addView(guideList, FrameLayout.LayoutParams(dp(560), MATCH_PARENT))
+        }
 
         root.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(radio, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(spinner, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         root.addView(bar.view, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(numView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(Sp.XXXL), dp(Sp.XXXL), 0, 0) })
         root.addView(diag, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(dp(Sp.XL), dp(Sp.XL), dp(Sp.XL), 0) })
         root.addView(dimmer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(guide, FrameLayout.LayoutParams(dp(760), MATCH_PARENT, Gravity.START))
         root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
         applyAspect()
@@ -123,6 +149,7 @@ class PlayerActivity : Activity() {
     override fun onBackPressed() {
         when {
             optionsOpen -> closeOptions()
+            guideOpen -> closeGuide()
             bar.visible && Playback.item?.live == true && false -> bar.hide()
             else -> {
                 val keep = Playback.mode == Playback.Mode.AUDIO && Settings.radioBackground
@@ -146,6 +173,7 @@ class PlayerActivity : Activity() {
 
     /** Pořad z EPG pro stanici, která nehlásí skladby (nikdy nepřepíše skladbu). */
     private fun updateProgram() {
+        if (Playback.pending != null) return
         val li = Playback.item?.liveItem ?: return
         if (Playback.item?.kind == ChannelKind.RADIO) Playback.setProgram(epg?.now(li.ch)?.title)
     }
@@ -207,14 +235,19 @@ class PlayerActivity : Activity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (optionsOpen) return super.onKeyDown(keyCode, event)
+        if (optionsOpen || guideOpen) return super.onKeyDown(keyCode, event)
         val item = Playback.item ?: return super.onKeyDown(keyCode, event)
+        val digit = when (keyCode) { in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> keyCode - KeyEvent.KEYCODE_0; in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> keyCode - KeyEvent.KEYCODE_NUMPAD_0; else -> -1 }
+        if (digit >= 0 && item.live && Playback.queue.isNotEmpty()) { enterDigit(digit); return true }
+        if (keyCode == KeyEvent.KEYCODE_LAST_CHANNEL && item.live) { Playback.zapLast(); return true }
+        if (digits.isNotEmpty() && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) { commitNumber(); return true }
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP ->
                 if (item.live) zap(-1) else bar.show()
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN ->
                 if (item.live) zap(+1) else bar.show()
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> if (!item.live) seekBy(-10_000) else bar.show()
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> if (!item.live) seekBy(-10_000) else if (Playback.queue.size > 1) showGuide() else bar.show()
+            KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV_INPUT -> if (item.live && Playback.queue.size > 1) showGuide() else return super.onKeyDown(keyCode, event)
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (!item.live) seekBy(10_000) else bar.show()
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> Playback.togglePause()
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_INFO -> {
@@ -232,14 +265,26 @@ class PlayerActivity : Activity() {
         bar.show(); bar.tick()
     }
 
+    /** Číselná volba kanálu: číslice se sbírají a po chvilce (nebo OK) se přepne na kanál s tímto číslem ve frontě. */
+    private fun enterDigit(d: Int) {
+        if (digits.length >= 4) digits.clear()
+        digits.append(d)
+        numView.text = digits.toString(); numView.visibility = View.VISIBLE
+        main.removeCallbacks(commitDigits); main.postDelayed(commitDigits, 1500)
+    }
+
+    private fun commitNumber() {
+        main.removeCallbacks(commitDigits)
+        val n = digits.toString().toIntOrNull(); digits.clear()
+        numView.visibility = View.GONE
+        if (n == null) return
+        val idx = Playback.queue.indexOfFirst { it.ch.number == n }
+        if (idx >= 0) Playback.zapTo(idx) else Toast.makeText(this, "Kanál $n neexistuje", Toast.LENGTH_SHORT).show()
+    }
+
     private fun zap(dir: Int) {
-        val q = Playback.queue
-        if (q.isEmpty()) { bar.show(); return }
-        val n = q.size
-        val i = (Playback.queueIndex + dir + n) % n
-        Playback.queueIndex = i
-        Playback.play(Actions.playItemOf(q[i]))
-        bar.show()
+        if (Playback.queue.isEmpty()) { bar.show(); return }
+        Playback.zap(dir)
     }
 
     // ---------------------------------------------------------------- menu možností
@@ -306,6 +351,54 @@ class PlayerActivity : Activity() {
         first?.requestFocus()
     }
 
+    // ---------------------------------------------------------------- průvodce přes obraz
+
+    private fun showGuide() {
+        val q = Playback.queue
+        if (q.isEmpty()) return
+        bar.hide()
+        guideAdapter.submit(q)
+        guide.visibility = View.VISIBLE; guideOpen = true
+        val idx = Playback.queueIndex.coerceIn(0, q.size - 1)
+        (guideList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx, (resources.displayMetrics.heightPixels * 0.4f).toInt() - dp(36))
+        focusGuide(idx, 8)
+    }
+
+    private fun focusGuide(idx: Int, tries: Int) {
+        guideList.post {
+            val v = guideList.findViewHolderForAdapterPosition(idx)?.itemView
+            if (v != null && v.height > 0) v.requestFocus() else if (tries > 0) focusGuide(idx, tries - 1)
+        }
+    }
+
+    private fun closeGuide() { guide.visibility = View.GONE; guideOpen = false; window.decorView.requestFocus() }
+
+    /** Řádek průvodce: číslo, název, co právě běží a průběh. OK přepne na kanál. */
+    private inner class GuideRow(c: android.content.Context) : ListRow(c, heightDp = 68) {
+        private val number = c.label(Typo.SMALL, Design.MUTED, 500, mono = true).apply { gravity = Gravity.END }
+        private var item: LiveItem? = null
+        init {
+            lead(number, 52)
+            setOnClickListener {
+                val li = item ?: return@setOnClickListener
+                val i = Playback.queue.indexOfFirst { it.key == li.key }
+                closeGuide()
+                if (i >= 0) Playback.zapTo(i)
+            }
+        }
+        fun bind(i: LiveItem) {
+            item = i
+            number.text = if (i.ch.number > 0) i.ch.number.toString() else ""
+            val store = Library.epgOf(i)
+            store?.ensureNow(i.ch)
+            val now = store?.now(i.ch)
+            val cur = i.key == Playback.item?.liveItem?.key
+            titleView.setTextColor(if (cur) Design.accent else Design.TEXT)
+            setContent(i.ch.name, now?.let { "${hhmm(it.start)}  ${it.title}" }, null, now?.let { it.progress() / 1000f },
+                listOfNotNull(i.ch.number.takeIf { it > 0 }?.let { "kanál $it" }, i.ch.name, now?.title, if (cur) "právě hraje" else null).joinToString(", "))
+        }
+    }
+
     private fun closeOptions() { overlay.visibility = View.GONE; overlay.removeAllViews(); optionsOpen = false; window.decorView.requestFocus() }
 
     // ---------------------------------------------------------------- info lišta (televize, filmy)
@@ -343,12 +436,12 @@ class PlayerActivity : Activity() {
         init {
             // nápověda ovládání vpravo nad hodinami (ikony tlačítek ovladače)
             val live = Playback.item?.live != false
-            val hints = if (live) listOf("▲▼" to "kanál", "OK" to "možnosti") else listOf("◀▶" to "±10 s", "OK" to "možnosti")
+            val hints = if (live) listOf("▲▼" to "kanál", "◀" to "průvodce", "OK" to "možnosti") else listOf("◀▶" to "±10 s", "OK" to "možnosti")
             (view.getChildAt(1) as? LinearLayout)?.addView(hintBar(*hints.toTypedArray()), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(Sp.M) })
         }
 
         fun bind() {
-            val it = Playback.item ?: return
+            val it = Playback.pending ?: Playback.item ?: return
             logo.bind(it.title, it.logo, Library.client(it.src), 200)
             val q = Playback.queue
             channel.text = if (it.live) listOfNotNull(it.liveItem?.ch?.number?.takeIf { n -> n > 0 }?.toString(), it.title).joinToString("   ") + (if (q.size > 1) "      ${Playback.queueIndex + 1} / ${q.size}" else "")

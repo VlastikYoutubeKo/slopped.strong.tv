@@ -18,7 +18,12 @@ import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
 
 /** Položka panelu skupin. */
-class RailEntry(val id: String, val label: String, val sub: String?, val count: Int, val test: (LiveItem) -> Boolean)
+class RailEntry(val id: String, val label: String, val sub: String?, val count: Int, val test: (LiveItem) -> Boolean) {
+    // Rovnost podle obsahu (ne podle funkce test): po každém výpočtu se panel složí znovu a SimpleAdapter
+    // při shodě jen překreslí řádky na místě. Jinak by se seznam obnovil celý a zaostřená skupina by se ztratila.
+    override fun equals(other: Any?) = other is RailEntry && other.id == id && other.label == label && other.sub == sub && other.count == count
+    override fun hashCode() = id.hashCode()
+}
 
 /** Malé tlačítko v záhlaví obrazovky (řazení, filtry…). */
 fun Context.chip(text: String, icon: Int = 0, onClick: () -> Unit): TextView = label(Typo.SMALL, Design.TEXT, 500).apply {
@@ -61,11 +66,8 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     private val count = act.label(Typo.SMALL, Design.MUTED, 400, mono = true)
     private val hintsCompact = act.hintBar("OK" to "Přehrát", "Podržet OK" to "Možnosti", "◀" to "Skupiny", "Zpět" to "Nahoru")
     private val hintsTimeline = act.hintBar("OK" to "Přehrát", "Podržet OK" to "Možnosti", "◀▶" to "Pořad", "▲▼" to "Kanál", "Zpět" to "Nahoru")
-    private val sortChip: TextView
-    private val filterChip: TextView
-    private val sourceChip: TextView
     private val queryChip: TextView
-    private val modeChip: TextView
+    private val optionsChip: TextView
     private val groupChip: TextView
     private val timeline: TimelineView
     private val bodyRef: View
@@ -102,14 +104,11 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         val titleBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         titleBox.addView(title); titleBox.addView(count, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = c.dp(Sp.XS) })
         head.addView(titleBox, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        sortChip = c.chip("", R.drawable.ic_sort) { sortMenu() }
-        filterChip = c.chip("Filtry", R.drawable.ic_equalizer) { filterMenu() }
         queryChip = c.chip("Hledat", R.drawable.ic_search) { searchPrompt() }
-        sourceChip = c.chip("Zdroj", R.drawable.ic_source) { sourceMenu() }
-        modeChip = c.chip("", R.drawable.ic_grid) { toggleMode() }
+        optionsChip = c.chip("Možnosti", R.drawable.ic_sort) { optionsMenu() }
         groupChip = c.chip("", R.drawable.ic_list) { groupMenu() }
         timeline = TimelineView(act, { item, _ -> Actions.playLive(act, item, visible) }, { it2 -> Actions.channelMenu(act, it2) { adapter.notifyDataSetChanged(); timeline.refresh(); recomputeRailCounts() } })
-        listOf(groupChip, modeChip, sourceChip, queryChip, filterChip, sortChip).forEach { head.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, c.dp(42)).apply { marginStart = c.dp(10) }) }
+        listOf(groupChip, queryChip, optionsChip).forEach { head.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, c.dp(42)).apply { marginStart = c.dp(10) }) }
         col.addView(head)
 
         // tělo: skupiny | seznam | detail
@@ -150,7 +149,6 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     private fun applyMode() {
         val tl = mode == "timeline"
         bodyRef.visibility = if (tl) View.GONE else View.VISIBLE
-        modeChip.visibility = if (isRadio) View.GONE else View.VISIBLE
         timeline.view.visibility = if (tl) View.VISIBLE else View.GONE
         updateChips()
     }
@@ -341,18 +339,25 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     // ---------------------------------------------------------------- menu: řazení, filtry, hledání
 
     private fun updateChips() {
-        sortChip.text = sort.label
         val srcs = Library.sources()
-        sourceChip.visibility = if (srcs.size > 1) View.VISIBLE else View.GONE
-        sourceChip.text = when (filters.sources.size) { 0 -> "Všechny zdroje"; 1 -> srcs.firstOrNull { it.id in filters.sources }?.name ?: "Zdroj"; else -> "Zdroje (${filters.sources.size})" }
-        sourceChip.setTextColor(if (filters.sources.isEmpty()) Design.TEXT else Design.accent)
-        modeChip.text = if (mode == "timeline") "Časová osa" else "Kompaktní"
         groupChip.text = rail.getOrNull(railIndex)?.label ?: "Všechny"
         groupChip.visibility = if (mode == "timeline") View.VISIBLE else View.GONE
-        filterChip.text = if (filters.active) "Filtry (${listOf(filters.quality.size, filters.language.size, filters.sources.size, if (filters.epgOnly) 1 else 0).sum()})" else "Filtry"
+        // Jedna lišta místo šesti čipů: řazení, filtry, zdroj a zobrazení jsou v jednom menu.
+        val active = filters.active || (srcs.size > 1 && filters.sources.isNotEmpty())
+        optionsChip.text = if (active) "Možnosti • ${sort.label}" else "Možnosti"
+        optionsChip.setTextColor(if (active) Design.accent else Design.TEXT)
         queryChip.text = if (query.isEmpty()) "Hledat" else "„$query“"
         queryChip.setTextColor(if (query.isEmpty()) Design.TEXT else Design.accent)
-        filterChip.setTextColor(if (filters.active) Design.accent else Design.TEXT)
+    }
+
+    /** Jedno menu pro vše kolem výpisu: řazení, filtry, zdroj a způsob zobrazení. */
+    private fun optionsMenu() {
+        val e = ArrayList<MenuEntry>()
+        e += MenuEntry("Řazení", R.drawable.ic_sort, detail = sort.label) { sortMenu() }
+        e += MenuEntry("Filtry", R.drawable.ic_equalizer, detail = if (filters.active) "zapnuty" else "vypnuty") { filterMenu() }
+        if (Library.sources().size > 1) e += MenuEntry("Zdroj", R.drawable.ic_source, detail = when (filters.sources.size) { 0 -> "všechny"; 1 -> Library.sources().firstOrNull { it.id in filters.sources }?.name ?: "1"; else -> "${filters.sources.size}" }) { sourceMenu() }
+        if (!isRadio) e += MenuEntry("Zobrazení", R.drawable.ic_grid, detail = if (mode == "timeline") "časová osa" else "kompaktní") { toggleMode() }
+        act.showMenu("Možnosti", null, e)
     }
 
     private fun sortMenu() = act.showMenu("Řazení", null, SortMode.entries.map { m ->

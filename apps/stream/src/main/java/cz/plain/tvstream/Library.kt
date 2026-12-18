@@ -44,7 +44,7 @@ object Library {
 
     private lateinit var app: Context
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newFixedThreadPool(2)
+    private val io = Executors.newFixedThreadPool(2, backgroundThreads("library-io"))
     private val states = LinkedHashMap<String, State>()
     private val clients = HashMap<String, OkHttpClient>()
     private val backends = HashMap<String, Backend>()
@@ -61,13 +61,20 @@ object Library {
     val store get() = SourceStore(app)
     val stats get() = SourceStats(app)
 
-    private fun fireChanged() { main.post { listeners.forEach { it() } } }
+    private val changePending = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val notifyRun = Runnable { changePending.set(false); listeners.forEach { it() } }
+
+    /** Oznámí změnu obrazovkám. Sloučí se víc změn těsně po sobě (při načítání zdrojů jich jsou desítky), ať se UI nepřekresluje pořád dokola. */
+    private fun fireChanged() { if (changePending.compareAndSet(false, true)) main.postDelayed(notifyRun, 150) }
 
     /** Zvyšuje se při každé změně seznamu kanálů; obrazovky podle něj poznají, že mají přepočítat výpis. */
     @Volatile var version = 0
         private set
 
-    private fun lineupChanged() { itemsCache = null; version++ }
+    private fun lineupChanged() { itemsCache = null; idIndex.clear(); version++ }
+
+    /** Index kanálů podle id (po zdrojích): hledání kanálu je O(1), ne průchod desítkami tisíc kanálů. */
+    private val idIndex = java.util.concurrent.ConcurrentHashMap<String, HashMap<String, Int>>()
 
     @Synchronized fun sources(): List<Source> = store.all()
 
@@ -152,8 +159,9 @@ object Library {
         val src = sources().firstOrNull { it.id == sid } ?: return null
         val l = states[sid]?.lineup ?: return null
         val cid = key.substringAfter('|')
-        val idx = l.channels.indexOfFirst { it.id == cid }
-        return if (idx >= 0) LiveItem(src, l.channels[idx], idx) else null
+        val map = idIndex.getOrPut(sid) { HashMap<String, Int>(l.channels.size * 2).also { m -> l.channels.forEachIndexed { i, c -> m.putIfAbsent(c.id, i) } } }
+        val idx = map[cid] ?: return null
+        return LiveItem(src, l.channels[idx], idx)
     }
 
     /** Průběžně připravený EPG zdroje (stahování se spustí jednou, při prvním dotazu po načtení kanálů). */

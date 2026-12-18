@@ -37,6 +37,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private lateinit var heroBtn: android.widget.TextView
     private val hero = android.widget.FrameLayout(act)
     private var heroItem: UserData.Progress? = null
+    /** Když není nic rozkoukaného: poslední sledovaný kanál s programem, který na něm právě běží. */
+    private var heroLive: LiveItem? = null
+    private val heroCaption = act.caption("POKRAČOVAT VE SLEDOVÁNÍ")
     private val empty = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE; setPadding(act.dp(Sp.XXXL), act.dp(60), act.dp(Sp.XXXL), 0) }
     private var queueFor = HashMap<String, List<LiveItem>>()
     private var subscribed = HashSet<EpgStore>()
@@ -55,11 +58,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             hero.outlineProvider = object : android.view.ViewOutlineProvider() { override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, c.dpf(Design.R_LG)) } }
             val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
             val txt = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(0, c.dp(Sp.XL), c.dp(Sp.XXL), c.dp(Sp.XL)); gravity = Gravity.CENTER_VERTICAL }
-            txt.addView(c.caption("POKRAČOVAT VE SLEDOVÁNÍ"))
+            txt.addView(heroCaption)
             txt.addView(heroTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = c.dp(Sp.S) })
             txt.addView(heroSub, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = c.dp(6) })
             txt.addView(heroBar, LinearLayout.LayoutParams(c.dp(300), c.dp(4)).apply { topMargin = c.dp(14) })
-            heroBtn = c.primaryButton("Pokračovat", R.drawable.ic_play) { heroItem?.let { VodActions.resume(act, it) } }
+            heroBtn = c.primaryButton("Pokračovat", R.drawable.ic_play) { heroItem?.let { VodActions.resume(act, it) } ?: heroLive?.let { Actions.playLive(act, it, queueFor["Naposledy sledované"].orEmpty().ifEmpty { listOf(it) }) } }
             txt.addView(heroBtn, LinearLayout.LayoutParams(WRAP_CONTENT, c.dp(52)).apply { topMargin = c.dp(Sp.L + 2) })
             row.addView(txt, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             // Plakát / náhrada vpravo: pevná šířka, výška podle textu vlevo.
@@ -107,7 +110,10 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val live = sources.map { it.id }.toSet()   // položky smazaných zdrojů se neukazují
         val conts = UserData.continueWatching().filter { it.sourceId in live }.take(15)
         heroItem = conts.firstOrNull()
-        hero.visibility = if (heroItem == null) View.GONE else View.VISIBLE
+        val recentItems = UserData.recent().mapNotNull { Library.find(it.key) }.take(20)
+        heroLive = if (heroItem == null) recentItems.firstOrNull { it.kind == ChannelKind.TV } ?: recentItems.firstOrNull() else null
+        hero.visibility = if (heroItem == null && heroLive == null) View.GONE else View.VISIBLE
+        updateHeroLive()
         heroItem?.let { h ->
             heroTitle.text = h.title; heroSub.text = h.sub ?: ""
             heroBtn.describe("Pokračovat: ${h.title}${h.sub?.let { ", $it" } ?: ""}, rozkoukáno ${(h.fraction * 100).toInt()} %"); heroBar.progress = (h.fraction * 1000).toInt()
@@ -121,7 +127,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             heroImage.setImageDrawable(null); heroImage.background = null; heroImage.clearColorFilter()
         }
         cont.submit(conts.drop(if (heroItem != null) 1 else 0))
-        val recentItems = UserData.recent().mapNotNull { Library.find(it.key) }.take(20)
         val favItems = UserData.favoriteKeys().filter { !it.startsWith("vod:") && !it.startsWith("ep:") && !it.startsWith("sr:") }.mapNotNull { Library.find(it) }.take(30)
         recent.submit(recentItems); queueFor["Naposledy sledované"] = recentItems
         favs.submit(favItems); queueFor["Oblíbené kanály"] = favItems
@@ -155,6 +160,24 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         }
     }
 
+    /** Náhradní hero: kanál, název pořadu a průběh. Volá se i při příchodu nového programu (EPG). */
+    private fun updateHeroLive() {
+        val li = heroLive
+        if (li == null) {
+            heroCaption.text = "POKRAČOVAT VE SLEDOVÁNÍ"; heroBtn.text = "Pokračovat"; heroBar.visibility = View.VISIBLE
+            return
+        }
+        heroCaption.text = if (li.kind == ChannelKind.RADIO) "NAPOSLEDY POSLOUCHÁNO" else "NAPOSLEDY SLEDOVÁNO"
+        heroBtn.text = if (li.kind == ChannelKind.RADIO) "Poslouchat" else "Sledovat"
+        heroTitle.text = li.ch.name
+        val now = Library.epgOf(li)?.now(li.ch)
+        heroSub.text = now?.let { "${hhmm(it.start)}–${hhmm(it.stop)}  ${it.title}" } ?: li.src.name
+        heroBar.progress = now?.progress() ?: 0
+        heroBar.visibility = if (now == null) View.INVISIBLE else View.VISIBLE
+        heroBtn.describe("${heroBtn.text}: ${li.ch.name}${now?.let { ", ${it.title}" } ?: ""}")
+        heroImage.setImageDrawable(null); heroImage.background = null; heroImage.clearColorFilter(); heroScrim.visibility = View.GONE
+    }
+
     /** „Právě běží“: z oblíbených a nedávných kanálů ty, u kterých známe program. */
     private fun refreshNowShelf() {
         val pool = (UserData.favoriteKeys() + UserData.recent().map { it.key }).distinct().filter { !it.startsWith("vod:") && !it.startsWith("ep:") && !it.startsWith("sr:") }
@@ -163,5 +186,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         liveNow.submit(running); queueFor["Právě běží"] = running
         // Karty ostatních polic ukazují také program: překreslit bez ztráty pozice.
         listOf(recent, favs, most).forEach { it.adapter.notifyItemRangeChanged(0, it.adapter.itemCount) }
+        if (heroLive != null) updateHeroLive()
     }
 }
