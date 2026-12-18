@@ -135,9 +135,21 @@ object Playback {
 
     /** Přepnutí o [dir] kanálů ve frontě. Přehrávání se spustí až po krátké pauze v mačkání, takže při rychlém přepínání se nenačítá každý mezikanál. */
     fun zap(dir: Int) {
+        val n = queue.size
+        if (n == 0) return
+        zapTo(((queueIndex + dir) % n + n) % n)
+    }
+
+    /** Předchozí sledovaný kanál ve frontě (tlačítko „poslední kanál“). */
+    @Volatile var prevIndex = -1; private set
+
+    fun zapLast() { if (prevIndex in queue.indices) zapTo(prevIndex) }
+
+    /** Přepnutí na kanál s pozicí [i] ve frontě (číselná volba, poslední kanál). Spuštění je zpožděné, viz [zap]. */
+    fun zapTo(i: Int) {
         val q = queue
-        if (q.isEmpty()) return
-        val i = ((queueIndex + dir) % q.size + q.size) % q.size
+        if (i !in q.indices || i == queueIndex) return
+        if (pending == null) prevIndex = queueIndex
         queueIndex = i
         val p = Actions.playItemOf(q[i])
         pending = p

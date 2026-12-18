@@ -16,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -40,6 +41,9 @@ class PlayerActivity : Activity() {
     private var optionsOpen = false
     private var dimmed = false
     private var seekAccum = 0L
+    private val digits = StringBuilder()
+    private lateinit var numView: TextView
+    private val commitDigits = Runnable { commitNumber() }
     private val sp get() = Playback
 
     private val listener = object : Playback.Listener() {
@@ -78,6 +82,9 @@ class PlayerActivity : Activity() {
         radio = RadioView(this)
         spinner = ProgressBar(this).apply { isIndeterminate = true; indeterminateTintList = android.content.res.ColorStateList.valueOf(Design.accent); visibility = View.GONE }
         bar = InfoBar()
+        numView = label(Typo.DISPLAY, Design.TEXT, 600, mono = true).apply {
+            visibility = View.GONE; setPadding(dp(22), dp(10), dp(22), dp(10)); background = Design.glass(this@PlayerActivity, Design.R_CTRL, solid = true)
+        }
         dimmer = View(this).apply { setBackgroundColor(Color.BLACK); alpha = 0f; visibility = View.GONE }
         diag = label(Typo.CAPTION, Design.TEXT, 400, mono = true, lines = 0).apply {
             setPadding(dp(14), dp(10), dp(14), dp(10)); background = Design.glass(this@PlayerActivity, Design.R_CTRL, solid = true); visibility = View.GONE
@@ -88,6 +95,7 @@ class PlayerActivity : Activity() {
         root.addView(radio, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(spinner, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         root.addView(bar.view, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(numView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(Sp.XXXL), dp(Sp.XXXL), 0, 0) })
         root.addView(diag, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(dp(Sp.XL), dp(Sp.XL), dp(Sp.XL), 0) })
         root.addView(dimmer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -211,6 +219,10 @@ class PlayerActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (optionsOpen) return super.onKeyDown(keyCode, event)
         val item = Playback.item ?: return super.onKeyDown(keyCode, event)
+        val digit = when (keyCode) { in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> keyCode - KeyEvent.KEYCODE_0; in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> keyCode - KeyEvent.KEYCODE_NUMPAD_0; else -> -1 }
+        if (digit >= 0 && item.live && Playback.queue.isNotEmpty()) { enterDigit(digit); return true }
+        if (keyCode == KeyEvent.KEYCODE_LAST_CHANNEL && item.live) { Playback.zapLast(); return true }
+        if (digits.isNotEmpty() && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) { commitNumber(); return true }
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP ->
                 if (item.live) zap(-1) else bar.show()
@@ -232,6 +244,23 @@ class PlayerActivity : Activity() {
         val d = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + deltaMs).coerceIn(0, d))
         bar.show(); bar.tick()
+    }
+
+    /** Číselná volba kanálu: číslice se sbírají a po chvilce (nebo OK) se přepne na kanál s tímto číslem ve frontě. */
+    private fun enterDigit(d: Int) {
+        if (digits.length >= 4) digits.clear()
+        digits.append(d)
+        numView.text = digits.toString(); numView.visibility = View.VISIBLE
+        main.removeCallbacks(commitDigits); main.postDelayed(commitDigits, 1500)
+    }
+
+    private fun commitNumber() {
+        main.removeCallbacks(commitDigits)
+        val n = digits.toString().toIntOrNull(); digits.clear()
+        numView.visibility = View.GONE
+        if (n == null) return
+        val idx = Playback.queue.indexOfFirst { it.ch.number == n }
+        if (idx >= 0) Playback.zapTo(idx) else Toast.makeText(this, "Kanál $n neexistuje", Toast.LENGTH_SHORT).show()
     }
 
     private fun zap(dir: Int) {
