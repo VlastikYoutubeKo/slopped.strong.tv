@@ -446,7 +446,10 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     }
 
     private fun bindRailKeys(v: View) {
-        v.onKey(KeyEvent.KEYCODE_DPAD_RIGHT) { if (mode == "timeline") { closeGroups(); true } else false }
+        v.onKey(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT) { code ->
+            // V průvodci je panel skupin přes obsah: ▶ ho zavře, ◀ se zahodí (nesmí propadnout do levé lišty).
+            if (mode != "timeline") false else { if (code == KeyEvent.KEYCODE_DPAD_RIGHT) closeGroups(); true }
+        }
     }
 
     private fun bindRail(v: View, e: RailEntry, pos: Int) {

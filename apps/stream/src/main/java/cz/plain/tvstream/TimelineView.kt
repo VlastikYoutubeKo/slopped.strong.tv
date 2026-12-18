@@ -241,13 +241,10 @@ class TimelineView(
 
         /** ◀▶: předchozí / další pořad v řádku; na kraji se nic nestane (okno se neposouvá do prázdna). */
         private fun step(forward: Boolean): Boolean {
-            if (!forward && onLeftEdge != null) {
-                val now = System.currentTimeMillis()
-                val ref = Timeline.at(cached, now)?.start ?: now
-                if (focusTime <= ref + 1000) { onLeftEdge.invoke(); return true }
-            }
             val progs = cached
             val target = if (forward) Timeline.next(progs, focusTime) else Timeline.previous(progs, focusTime)
+            // Vlevo už není žádný pořad: průvodce otevře skupiny (TiviMate).
+            if (target == null && !forward && onLeftEdge != null) { onLeftEdge.invoke(); return true }
             if (target == null) {
                 // Bez dalšího pořadu posun o půl hodiny, ať se dá procházet i nezaplněná osa.
                 focusTime += if (forward) 30 * 60_000L else -30 * 60_000L
