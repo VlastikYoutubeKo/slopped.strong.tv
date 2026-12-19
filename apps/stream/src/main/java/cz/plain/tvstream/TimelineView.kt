@@ -54,22 +54,33 @@ object Timeline {
     }
 }
 
+/** Šířka levé lišty (dp), pro výpočet šířky časové osy před prvním rozložením. */
+private const val RAIL_W = MainActivity.RAIL_DP
+
 class TimelineView(
     private val act: MainActivity,
     private val onPlay: (LiveItem, Program?) -> Unit,
     private val onMenu: (LiveItem) -> Unit,
     /** Zdroj pořadů řádku; null = EPG zdroje (průvodce). Nahrávky dodávají vlastní bloky. */
     private val programsOf: ((LiveItem) -> List<Program>)? = null,
+    /** false = detail pořadu si umístí obrazovka sama ([infoView], např. vedle náhledu); true = pruh pod seznamem. */
+    private val embedInfo: Boolean = true,
+    private val rowDp: Int = 56,
+    /** ◀ na pořadu „teď“ (nebo dřívějším): není kam dál vlevo, obrazovka otevře skupiny. */
+    private val onLeftEdge: (() -> Unit)? = null,
+    private val onFocused: ((LiveItem) -> Unit)? = null,
 ) {
     private val c = act
     val view = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
     val pxPerMin = c.dpf(4.2f)
     private val channelColPx = c.dp(228)
+    private val pad = c.dp(Sp.XL)
     private val ruler = Ruler(c)
     val list = RecyclerView(c)
     private val infoTitle = c.label(Typo.TITLE, Design.TEXT, 600, lines = 1)
     private val infoTime = c.label(Typo.SMALL, Design.TEXT2, 500, mono = true)
-    private val infoDesc = c.label(Typo.SMALL, Design.TEXT2, 400, lines = 2).apply { setLineSpacing(0f, 1.1f) }
+    private val infoDesc = c.label(Typo.SMALL, Design.TEXT2, 400, lines = if (embedInfo) 2 else 5).apply { setLineSpacing(0f, 1.1f) }
+    private val infoProgress = c.progressBar(3)
     private var items: List<LiveItem> = emptyList()
 
     var windowStart = Timeline.floor30(System.currentTimeMillis() - 30 * 60_000L)
@@ -77,27 +88,31 @@ class TimelineView(
     var focusTime = System.currentTimeMillis()
         private set
     private var anim: ValueAnimator? = null
-    private var stripWidth = c.resources.displayMetrics.widthPixels - c.dp(96) - channelColPx
+    private var stripWidth = c.resources.displayMetrics.widthPixels - c.dp(RAIL_W) - 2 * pad - channelColPx
     private val adapter = SimpleAdapter<LiveItem>({ Row(it) }) { v, it, _ -> (v as Row).bind(it) }
 
+    /** Detail zaostřeného pořadu (název, čas, popis). */
+    val infoView = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+
     init {
-        val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(c.dp(Sp.XXXL) + channelColPx, 0, c.dp(Sp.XXXL), c.dp(6)) }
+        val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; setPadding(pad + channelColPx, 0, pad, c.dp(6)) }
         head.addView(ruler, LinearLayout.LayoutParams(MATCH_PARENT, c.dp(Sp.XXL + Sp.S)))
         view.addView(head)
         list.layoutManager = FocusLayoutManager(c, LinearLayoutManager.VERTICAL, 0.4f)
         list.adapter = adapter; list.itemAnimator = null; list.overScrollMode = View.OVER_SCROLL_NEVER
-        list.clipChildren = false; list.clipToPadding = false; list.setPadding(c.dp(Sp.XXXL), c.dp(Sp.XS), c.dp(Sp.XXXL), c.dp(Sp.XS))
-        list.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ -> val w = (r - l) - c.dp(96) - channelColPx; if (w > 0 && w != stripWidth) { stripWidth = w; ruler.invalidate() } }
+        list.clipChildren = false; list.clipToPadding = false; list.setPadding(pad, c.dp(Sp.XS), pad, c.dp(Sp.XS))
+        list.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ -> val w = (r - l) - 2 * pad - channelColPx; if (w > 0 && w != stripWidth) { stripWidth = w; ruler.invalidate() } }
         val frame = android.widget.FrameLayout(c).apply { clipChildren = true; clipToPadding = false }
         frame.addView(list, android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         view.addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        val info = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL; background = Design.glass(c, Design.R_CTRL, solid = true); setPadding(c.dp(18), c.dp(10), c.dp(18), c.dp(10))
-        }
-        val top = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(infoTitle, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); top.addView(infoTime)
-        info.addView(top); info.addView(infoDesc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = c.dp(2) })
-        view.addView(info, LinearLayout.LayoutParams(MATCH_PARENT, c.dp(86)).apply { setMargins(c.dp(Sp.XXXL), c.dp(6), c.dp(Sp.XXXL), c.dp(2)) })
+        if (embedInfo) infoView.apply { background = Design.glass(c, Design.R_CTRL, solid = true); setPadding(c.dp(18), c.dp(10), c.dp(18), c.dp(10)) }
+        val top = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL; orientation = if (embedInfo) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
+        if (embedInfo) { top.addView(infoTitle, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); top.addView(infoTime) }
+        else { top.addView(infoTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)); top.addView(infoTime, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = c.dp(2) }) }
+        infoView.addView(top)
+        if (!embedInfo) infoView.addView(infoProgress, LinearLayout.LayoutParams(MATCH_PARENT, c.dp(3)).apply { topMargin = c.dp(Sp.S) })
+        infoView.addView(infoDesc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = c.dp(if (embedInfo) 2 else Sp.S) })
+        if (embedInfo) view.addView(infoView, LinearLayout.LayoutParams(MATCH_PARENT, c.dp(86)).apply { setMargins(pad, c.dp(6), pad, c.dp(2)) })
     }
 
     fun submit(list: List<LiveItem>) { items = list; adapter.submit(list) }
@@ -106,8 +121,11 @@ class TimelineView(
     fun resetWindow(t: Long) { windowStart = Timeline.floor30(t - 30 * 60_000L); focusTime = t; invalidateAll() }
 
     /** Nová data programu: překreslit viditelné řádky a informační panel. */
-    fun refresh() {
-        for (i in 0 until list.childCount) (list.getChildAt(i) as? Row)?.strip?.invalidate()
+    fun refresh() = rebindVisible()
+
+    /** Překreslí viditelné řádky (změna „právě hraje“). */
+    fun rebindVisible() {
+        for (i in 0 until list.childCount) (list.getChildAt(i) as? Row)?.let { r -> r.item?.let { r.bind(it) } }
         (list.focusedChild as? Row)?.let { showInfo(it) }
     }
 
@@ -139,12 +157,16 @@ class TimelineView(
     private fun showInfo(r: Row) {
         val item = r.item ?: return
         val p = Timeline.at(r.programs(), focusTime)
+        val now = System.currentTimeMillis()
         if (p == null) {
             infoTitle.text = item.ch.name; infoTime.text = ""
             infoDesc.text = if (r.programs().isEmpty()) "Poskytovatel k tomuto kanálu žádný program nedodává." else "V tuto dobu nic v programu není."
+            infoProgress.visibility = View.INVISIBLE
         } else {
             infoTitle.text = p.title; infoTime.text = "${hhmm(p.start)}–${hhmm(p.stop)}  ·  ${item.ch.name}"
             infoDesc.text = p.description
+            infoProgress.visibility = if (p.isNow(now)) View.VISIBLE else View.INVISIBLE
+            infoProgress.progress = p.progress(now)
         }
     }
 
@@ -194,8 +216,8 @@ class TimelineView(
             left.addView(col, LayoutParams(0, WRAP_CONTENT, 1f))
             addView(left, LayoutParams(channelColPx, MATCH_PARENT))
             addView(strip, LayoutParams(0, MATCH_PARENT, 1f))
-            layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, c.dp(56)).apply { bottomMargin = c.dp(Sp.XS) }
-            Design.focusable(this, Design.R_CTRL, 1f) { f -> if (f) { strip.invalidate(); showInfo(this) } else strip.invalidate() }
+            layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, c.dp(rowDp)).apply { bottomMargin = c.dp(Sp.XS) }
+            Design.focusable(this, Design.R_CTRL, 1f) { f -> if (f) { strip.invalidate(); showInfo(this); item?.let { onFocused?.invoke(it) } } else strip.invalidate() }
             setOnClickListener { item?.let { onPlay(it, Timeline.at(cached, focusTime)) } }
             onLongOk { item?.let(onMenu) }
             onKey(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT) { code -> step(code == KeyEvent.KEYCODE_DPAD_RIGHT) }
@@ -206,6 +228,7 @@ class TimelineView(
         fun bind(i: LiveItem) {
             item = i
             logo.bind(i); name.text = i.ch.name
+            name.setTextColor(if (Playback.item?.liveItem?.key == i.key) Design.accent else Design.TEXT)   // právě hraje (náhled)
             num.text = if (i.ch.number > 0) i.ch.number.toString() else i.src.name
             val own = programsOf
             if (own != null) cached = own(i) else {
@@ -220,6 +243,8 @@ class TimelineView(
         private fun step(forward: Boolean): Boolean {
             val progs = cached
             val target = if (forward) Timeline.next(progs, focusTime) else Timeline.previous(progs, focusTime)
+            // Vlevo už není žádný pořad: průvodce otevře skupiny (TiviMate).
+            if (target == null && !forward && onLeftEdge != null) { onLeftEdge.invoke(); return true }
             if (target == null) {
                 // Bez dalšího pořadu posun o půl hodiny, ať se dá procházet i nezaplněná osa.
                 focusTime += if (forward) 30 * 60_000L else -30 * 60_000L

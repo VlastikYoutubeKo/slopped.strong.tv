@@ -44,6 +44,8 @@ class PlayerActivity : Activity() {
     private var guideOpen = false
     private lateinit var guide: FrameLayout
     private lateinit var guideList: RecyclerView
+    /** Pravý panel průvodce: program zaostřeného kanálu (TiviMate: seznam kanálů vlevo, rozpis vpravo). */
+    private val guideSched by lazy { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
     private val guideAdapter = SimpleAdapter<LiveItem>({ c -> GuideRow(c) }) { v, it, _ -> (v as GuideRow).bind(it) }
     private var dimmed = false
     private var seekAccum = 0L
@@ -103,8 +105,9 @@ class PlayerActivity : Activity() {
         }
         guide = FrameLayout(this).apply {
             visibility = View.GONE
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Design.withAlpha(Color.BLACK, 0.92f), Design.withAlpha(Color.BLACK, 0.78f), Color.TRANSPARENT))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Design.withAlpha(Color.BLACK, 0.92f), Design.withAlpha(Color.BLACK, 0.84f), Design.withAlpha(Color.BLACK, 0.62f)))
             addView(guideList, FrameLayout.LayoutParams(dp(560), MATCH_PARENT))
+            addView(guideSched, FrameLayout.LayoutParams(dp(560), WRAP_CONTENT, Gravity.CENTER_VERTICAL).apply { marginStart = dp(620) })
         }
 
         root.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -114,7 +117,7 @@ class PlayerActivity : Activity() {
         root.addView(numView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(Sp.XXXL), dp(Sp.XXXL), 0, 0) })
         root.addView(diag, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(dp(Sp.XL), dp(Sp.XL), dp(Sp.XL), 0) })
         root.addView(dimmer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.addView(guide, FrameLayout.LayoutParams(dp(760), MATCH_PARENT, Gravity.START))
+        root.addView(guide, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
         applyAspect()
@@ -152,7 +155,7 @@ class PlayerActivity : Activity() {
             guideOpen -> closeGuide()
             bar.visible && Playback.item?.live == true && false -> bar.hide()
             else -> {
-                val keep = Playback.mode == Playback.Mode.AUDIO && Settings.radioBackground
+                val keep = (Playback.mode == Playback.Mode.AUDIO && Settings.radioBackground) || intent.getBooleanExtra(EXTRA_FROM_PREVIEW, false)
                 finishing = true
                 if (!keep) Playback.stop()
                 finish()
@@ -317,19 +320,65 @@ class PlayerActivity : Activity() {
                 Settings.aspect = aspects[(aspects.indexOfFirst { it.first == Settings.aspect } + 1) % aspects.size].first; applyAspect()
             }
         }
+        entries += MenuEntry("+15 min do vypnutí", R.drawable.ic_refresh, detail = SleepTimer.label()) { sleepAdd(15) }
+        entries += MenuEntry("Časovač vypnutí…", R.drawable.ic_refresh) { showSleepMenu() }
         entries += MenuEntry("Diagnostika", R.drawable.ic_info, detail = if (Settings.diagnostics) "zapnuto" else "vypnuto") {
             Settings.diagnostics = !Settings.diagnostics; diag.visibility = if (Settings.diagnostics) View.VISIBLE else View.GONE; if (Settings.diagnostics) refreshDiag()
         }
         if (Playback.state == Playback.State.ERROR) entries += MenuEntry("Zkusit znovu", R.drawable.ic_refresh) { Playback.play(item) }
         entries += MenuEntry("Zastavit a zavřít", R.drawable.ic_close, danger = true) { finishing = true; Playback.stop(); finish() }
 
+        showEntries(item.title, item.subtitle, entries)
+    }
+
+    private fun sleepAdd(min: Int) {
+        SleepTimer.onWarn = { msg -> Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
+        Toast.makeText(this, "Přehrávání se vypne za ${SleepTimer.add(this, min)} min", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showSleepMenu() {
+        val e = ArrayList<MenuEntry>()
+        e += MenuEntry("+15 min", R.drawable.ic_add, detail = SleepTimer.label()) { sleepAdd(15); showSleepMenu() }
+        listOf(30, 60, 90, 120).forEach { m -> e += MenuEntry("$m min", 0) { SleepTimer.set(this, m); sleepAdd(0) } }
+        e += MenuEntry("Vlastní čas…", R.drawable.ic_edit) { showSleepPicker() }
+        if (SleepTimer.active) e += MenuEntry("Zrušit časovač", R.drawable.ic_close, danger = true) { SleepTimer.cancel(); Toast.makeText(this, "Časovač vypnutí zrušen", Toast.LENGTH_SHORT).show() }
+        showEntries("Vypnout za", SleepTimer.label(), e)
+    }
+
+    /** Vlastní čas: ▲▼ ±15 min, ◀▶ ±1 min, OK potvrdí. */
+    private fun showSleepPicker() {
+        var minutes = if (SleepTimer.active) SleepTimer.remainingMin else 30
+        val value = label(Typo.DISPLAY, Design.TEXT, 600, mono = true).apply { gravity = Gravity.CENTER }
+        fun refresh() { value.text = "$minutes min" }
+        refresh()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = Design.glass(this@PlayerActivity, Design.R_LG, solid = true); setPadding(dp(40), dp(Sp.XL), dp(40), dp(Sp.XL))
+            addView(label(Typo.TITLE, Design.TEXT, 600).apply { text = "Vypnout za" })
+            addView(value, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(Sp.L) })
+            addView(label(Typo.SMALL, Design.TEXT2, 400).apply { text = "▲▼ ±15 min    ◀▶ ±1 min    OK potvrdit" }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(Sp.L) })
+            isFocusable = true
+            Design.focusable(this, Design.R_LG, 1f)
+            onKey(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT) { code ->
+                minutes = (minutes + when (code) { KeyEvent.KEYCODE_DPAD_UP -> 15; KeyEvent.KEYCODE_DPAD_DOWN -> -15; KeyEvent.KEYCODE_DPAD_RIGHT -> 1; else -> -1 }).coerceIn(1, 720)
+                refresh(); true
+            }
+            setOnClickListener { closeOptions(); SleepTimer.set(this@PlayerActivity, minutes); sleepAdd(0) }
+        }
+        overlay.removeAllViews()
+        overlay.addView(box, FrameLayout.LayoutParams(dp(560), WRAP_CONTENT, Gravity.CENTER))
+        overlay.visibility = View.VISIBLE; optionsOpen = true
+        box.requestFocus()
+    }
+
+    private fun showEntries(title: String, subtitle: String?, entries: List<MenuEntry>) {
         overlay.removeAllViews()
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = Design.glass(this@PlayerActivity, Design.R_LG, solid = true); setPadding(dp(28), dp(Sp.XL), dp(28), dp(22))
             clipChildren = false; clipToPadding = false
         }
-        panel.addView(label(Typo.TITLE, Design.TEXT, 600).apply { text = item.title })
-        item.subtitle?.let { panel.addView(label(Typo.SMALL, Design.TEXT2, 400).apply { text = it }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(2) }) }
+        panel.addView(label(Typo.TITLE, Design.TEXT, 600).apply { text = title })
+        subtitle?.let { panel.addView(label(Typo.SMALL, Design.TEXT2, 400).apply { text = it }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(2) }) }
         var first: View? = null
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         for (e in entries) {
@@ -371,6 +420,28 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private fun bindSched(li: LiveItem) {
+        val box = guideSched
+        box.removeAllViews()
+        box.addView(label(Typo.HEADING, Design.TEXT, 600, lines = 2).apply { text = li.ch.name })
+        val epg = Library.epgOf(li)
+        val t = System.currentTimeMillis()
+        val sched = epg?.schedule(li.ch).orEmpty()
+        val from = sched.firstOrNull { it.isNow(t) }?.start ?: t
+        val list = sched.filter { it.start >= from }.take(7)
+        if (list.isEmpty()) {
+            box.addView(label(Typo.BODY, Design.MUTED, 400, lines = 3).apply { text = "Program není k dispozici." }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(Sp.L) })
+            return
+        }
+        list.forEach { p ->
+            val now = p.isNow(t)
+            val r = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            r.addView(label(Typo.SMALL, if (now) Design.accent else Design.MUTED, 500, mono = true).apply { text = hhmm(p.start) }, LinearLayout.LayoutParams(dp(64), WRAP_CONTENT))
+            r.addView(label(Typo.LABEL, if (now) Design.TEXT else Design.TEXT2, if (now) 600 else 400).apply { text = p.title }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            box.addView(r, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(Sp.M) })
+        }
+    }
+
     private fun closeGuide() { guide.visibility = View.GONE; guideOpen = false; window.decorView.requestFocus() }
 
     /** Řádek průvodce: číslo, název, co právě běží a průběh. OK přepne na kanál. */
@@ -379,6 +450,7 @@ class PlayerActivity : Activity() {
         private var item: LiveItem? = null
         init {
             lead(number, 52)
+            setOnFocusChangeListenerSafe { f -> if (f) item?.let { bindSched(it) } }
             setOnClickListener {
                 val li = item ?: return@setOnClickListener
                 val i = Playback.queue.indexOfFirst { it.key == li.key }
@@ -499,5 +571,5 @@ class PlayerActivity : Activity() {
 
     private fun remaining(p: Program, now: Long): String { val m = ((p.stop - now) / 60_000).coerceAtLeast(0); return if (m >= 60) "zbývá ${m / 60} h ${m % 60} min" else "zbývá $m min" }
 
-    companion object { private const val HIDE_MS = 5000L }
+    companion object { private const val HIDE_MS = 5000L; const val EXTRA_FROM_PREVIEW = "fromPreview" }
 }

@@ -49,6 +49,17 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             c.showMenu("Řazení kanálů", null, SortMode.entries.map { m -> MenuEntry(m.label, if (m.id == Settings.sort) R.drawable.ic_check else 0, selected = m.id == Settings.sort) { Settings.sort = m.id; build() } })
         }
 
+        section("Vypnutí")
+        row("Časovač vypnutí", "Po uplynutí doby se zastaví přehrávání a box se vrátí na úvodní obrazovku, odkud usne sám.", { SleepTimer.label() }) {
+            SleepTimer.onWarn = { msg -> c.toast(msg) }
+            c.showMenu("Vypnout za", null, SleepTimer.presets.map { m -> MenuEntry(if (m == 0) "Vypnuto" else "$m min", 0, selected = (m == 0 && !SleepTimer.active)) { SleepTimer.set(c, m); build() } } + MenuEntry("Vlastní čas…", R.drawable.ic_edit) {
+                c.askText("Vypnout za (minuty)", "1–720", if (SleepTimer.active) SleepTimer.remainingMin.toString() else "") { s ->
+                    val m = s.trim().toIntOrNull()
+                    if (m == null || m !in 1..720) c.toast("Zadej počet minut od 1 do 720") else { SleepTimer.set(c, m); build() }
+                }
+            })
+        }
+
         section("Rádio")
         row("Vizualizace", "Reaguje na skutečný zvuk, pokud ho přehrávač umožňuje.", { vizName(Settings.vizMode) }) {
             c.showMenu("Vizualizace", null, listOf("orb", "bars", "wave", "off").map { id -> MenuEntry(vizName(id), if (Settings.vizMode == id) R.drawable.ic_check else 0, selected = Settings.vizMode == id) { Settings.vizMode = id; build() } })
