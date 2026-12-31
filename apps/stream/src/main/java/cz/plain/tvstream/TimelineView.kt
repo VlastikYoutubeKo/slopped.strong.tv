@@ -133,7 +133,7 @@ class TimelineView(
         val idx = if (key != null) items.indexOfFirst { it.key == key }.coerceAtLeast(0) else 0
         if (items.isEmpty()) return false
         (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx, (list.height * 0.35f).toInt())
-        list.post { list.findViewHolderForAdapterPosition(idx)?.itemView?.requestFocus() ?: list.post { list.findViewHolderForAdapterPosition(idx)?.itemView?.requestFocus() } }
+        list.focusWhenLaidOut(idx, 6)
         return true
     }
 

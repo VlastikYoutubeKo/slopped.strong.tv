@@ -1,6 +1,7 @@
 // Testovací server pro TV Stream: napodobuje Xtream Codes API (živě, rádio, filmy, seriály), TVHeadend s Digest
 // přihlášením a portál Stalker / Ministra.
 //   node scripts/fake-iptv-server.mjs            (port 8099)
+//   CHANNELS=400 node scripts/fake-iptv-server.mjs   přidá do Xtreamu 400 kanálů s programem (rychlé scrollování, průvodce)
 //   adb reverse tcp:8099 tcp:8099                → na boxu je server na http://127.0.0.1:8099
 // Xtream: uživatel "demo" / heslo "demo".  TVHeadend: "tvh" / "tajne" (Digest, MD5, qop=auth).
 // Stalker: portál http://127.0.0.1:8099/stalker_portal/c/, MAC 00:1A:79:AA:BB:CC.
@@ -9,6 +10,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 
 const PORT = 8099;
+const EXTRA = Number(process.env.CHANNELS || 0);
 const HLS = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
 const TS = 'https://test-streams.mux.dev/x36xhzz/url_0/url_462/193039199_mp4_h264_aac_hd_7.ts';
 // Film = HLS VOD s pevnou délkou (.mp4 v adrese a HLS uvnitř zkouší, že aplikace umí opravit špatný odhad typu).
@@ -95,7 +97,8 @@ http.createServer((req, res) => {
     if (q.get('username') !== XT.user || q.get('password') !== XT.pass) return json(res, { user_info: { auth: 0 } });
     const action = q.get('action');
     if (!action) return json(res, { user_info: { auth: 1, status: 'Active', allowed_output_formats: ['m3u8', 'ts'] }, server_info: {} });
-    if (action === 'get_live_categories') return json(res, [{ category_id: '1', category_name: 'Zprávy' }, { category_id: '2', category_name: 'Sport' }, { category_id: '3', category_name: 'Rádio' }]);
+    if (action === 'get_live_categories') return json(res, [{ category_id: '1', category_name: 'Zprávy' }, { category_id: '2', category_name: 'Sport' }, { category_id: '3', category_name: 'Rádio' },
+      ...(EXTRA ? Array.from({ length: 20 }, (_, i) => ({ category_id: String(10 + i), category_name: `Skupina ${i + 1}` })) : [])]);
     if (action === 'get_live_streams') return json(res, [
       { num: 1, name: 'Test HLS 1', stream_id: 101, category_id: '1', epg_channel_id: 'x101' },
       { num: 2, name: 'Test HLS 2', stream_id: 102, category_id: '1' },
@@ -103,6 +106,7 @@ http.createServer((req, res) => {
       { num: 4, name: 'SomaFM Groove Salad', stream_id: 201, category_id: '3' },
       { num: 5, name: 'SomaFM DEF CON', stream_id: 202, category_id: '3' },
       { num: 6, name: 'SomaFM Drone Zone', stream_id: 203, category_id: '3' },
+      ...Array.from({ length: EXTRA }, (_, i) => ({ num: 10 + i, name: `Kanál ${10 + i}`, stream_id: 1000 + i, category_id: String(10 + (i % 20)), epg_channel_id: i % 7 === 6 ? '' : `x${1000 + i}` })),
     ]);
     if (action === 'get_short_epg') return json(res, { epg_listings: epgFor('x' + q.get('stream_id'), Number(q.get('limit') || 8)).map((p) => ({
       title: b64(p.title), description: b64(p.desc), start_timestamp: String(p.start / 1000), stop_timestamp: String(p.stop / 1000),
@@ -118,6 +122,13 @@ http.createServer((req, res) => {
       return json(res, { info: { name: 'Testovací seriál', cover: poster(100), plot: 'Vymyšlený seriál. Tři řady po šesti epizodách.', releaseDate: '2018-01-01', rating: '8.1', genre: 'Drama' }, episodes: seasons });
     }
     return json(res, []);
+  }
+  if (url.pathname === '/xmltv.php' && EXTRA) {
+    if (q.get('username') !== XT.user || q.get('password') !== XT.pass) { res.writeHead(403); return res.end(); }
+    const t = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
+    const ids = ['x101', ...Array.from({ length: EXTRA }, (_, i) => `x${1000 + i}`)];
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    return res.end(`<?xml version="1.0" encoding="UTF-8"?><tv>${ids.map((id) => epgFor(id, 14).map((p) => `<programme channel="${id}" start="${t(p.start)}" stop="${t(p.stop)}"><title>${p.title}</title><desc>${p.desc}</desc></programme>`).join('')).join('')}</tv>`);
   }
   if (url.pathname.startsWith(`/live/${XT.user}/${XT.pass}/`)) {
     const id = Number(url.pathname.split('/').pop().split('.')[0]);

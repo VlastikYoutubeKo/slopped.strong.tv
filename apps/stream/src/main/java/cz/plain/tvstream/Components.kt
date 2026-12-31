@@ -50,12 +50,43 @@ class LogoTile(ctx: Context, private val textSp: Float = 13f, radiusDp: Float = 
     }
 }
 
-/** Fokus na položku [pos] seznamu; když ještě není rozložená, počká na další snímek. */
+/** Fokus na položku [pos] seznamu; když není rozložená (nebo je odscrollovaná), seznam k ní dojede a počká na rozložení. */
 fun RecyclerView.focusItem(pos: Int = 0): Boolean {
-    findViewHolderForAdapterPosition(pos)?.itemView?.let { return it.requestFocus() }
-    if ((adapter?.itemCount ?: 0) <= pos) return false
-    post { findViewHolderForAdapterPosition(pos)?.itemView?.requestFocus() }
+    if (pos < 0 || (adapter?.itemCount ?: 0) <= pos) return false
+    if (!hasPendingAdapterUpdates()) findViewHolderForAdapterPosition(pos)?.itemView?.let { return it.requestFocus() }
+    scrollToPosition(pos)
+    focusWhenLaidOut(pos, 6)
     return true
+}
+
+fun RecyclerView.focusWhenLaidOut(pos: Int, tries: Int) {
+    postOnAnimation {
+        val v = findViewHolderForAdapterPosition(pos)?.itemView
+        if (v != null) v.requestFocus() else if (tries > 0) focusWhenLaidOut(pos, tries - 1)
+    }
+}
+
+/**
+ * Řádek na pozici [target], i když ještě není rozložený: seznam se k němu hned (synchronně) posune.
+ * Zaostřený řádek přitom zůstává na obrazovce. Kdyby se cíl jen „naplánoval“ a držená šipka ho předbíhala,
+ * zaostřený řádek by se recykloval a Android by dal fokus prvnímu prvku okna, tedy levé liště.
+ */
+private fun RecyclerView.reveal(target: Int, forward: Boolean, vertical: Boolean): View? {
+    val lm = layoutManager ?: return null
+    var v = lm.findViewByPosition(target)
+    var tries = 0
+    while (v == null && tries++ < 6) {
+        stopScroll()
+        val size = getChildAt(childCount - 1)?.let { if (vertical) it.height else it.width } ?: return null
+        val d = if (forward) maxOf(size, 1) else -maxOf(size, 1)
+        if (vertical) scrollBy(0, d) else scrollBy(d, 0)
+        v = lm.findViewByPosition(target)
+    }
+    if (v == null || !v.isAttachedToWindow || !v.isFocusable) return null
+    // Rozložený řádek může být ještě za okrajem (plynulý posun nestíhá držené šipce): dorovnat, ať je celý vidět.
+    val over = if (vertical) { if (forward) maxOf(0, v.bottom - height) else minOf(0, v.top) } else { if (forward) maxOf(0, v.right - width) else minOf(0, v.left) }
+    if (over != 0) { stopScroll(); if (vertical) scrollBy(0, over) else scrollBy(over, 0) }
+    return v
 }
 
 /** Univerzální adaptér: `create` složí pohled jednou, `bind` ho naplní. Fokus a klik řeší pohled sám. */
@@ -67,13 +98,42 @@ class SimpleAdapter<T>(private val create: (Context) -> View, private val bind: 
 
     /**
      * Nahradí seznam. Je-li stejně dlouhý a položky se rovnají (viz equals), jen se překreslí na místě: fokus ani posun se neztratí.
-     * Při jiném obsahu se vše obnoví.
+     * Při jiném obsahu se vše obnoví; měl-li seznam fokus, dostane ho stejná položka (nebo ta, co je teď na jejím místě).
      */
     fun submit(list: List<T>) {
         val old = items
+        if (old.size == list.size && old.indices.all { old[it] == list[it] }) { items = list; notifyItemRangeChanged(0, list.size); return }
+        val r = rv?.takeIf { it.hasFocus() }
+        val pos = r?.focusedChild?.let { r.getChildAdapterPosition(it) } ?: RecyclerView.NO_POSITION
         items = list
-        if (old.size == list.size && old.indices.all { old[it] == list[it] }) notifyItemRangeChanged(0, list.size) else notifyDataSetChanged()
+        if (r != null) {
+            // Obnova odebere zaostřený řádek; fokus mezitím podrží sám seznam, jinak by ho Android dal levé liště.
+            val mode = r.descendantFocusability
+            r.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            r.requestFocus()
+            r.descendantFocusability = mode
+        }
+        notifyDataSetChanged()
+        if (r != null && list.isNotEmpty()) {
+            val same = old.getOrNull(pos)?.let { o -> list.indexOf(o) } ?: -1
+            val target = if (same >= 0) same else pos.coerceIn(0, list.size - 1)
+            r.scrollToPosition(target)
+            restoreFocus(r, target, 6)
+        }
     }
+
+    /** Po rozložení vrátí fokus řádku, pokud ho mezitím nedostalo něco jiného. */
+    private fun restoreFocus(r: RecyclerView, pos: Int, tries: Int) {
+        r.postOnAnimation {
+            if (!r.isFocused) return@postOnAnimation
+            val v = r.findViewHolderForAdapterPosition(pos)?.itemView
+            if (v != null) v.requestFocus() else if (tries > 0) restoreFocus(r, pos, tries - 1)
+        }
+    }
+
+    private var rv: RecyclerView? = null
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) { rv = recyclerView }
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) { rv = null }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(create(parent.context))
     override fun onBindViewHolder(holder: VH, position: Int) = bind(holder.itemView, items[position], position)
@@ -84,15 +144,15 @@ class SimpleAdapter<T>(private val create: (Context) -> View, private val bind: 
  * Seznam, který při D-pad pohybu drží zaostřenou položku na pevném místě (svisle ~[anchor] výšky,
  * vodorovně [leadDp] od okraje) a plynule posouvá obsah. Žádné skoky, žádné zakrývání zaostřené položky.
  */
-class FocusLayoutManager(private val ctx: Context, orientation: Int, private val anchor: Float = 0.4f, private val leadDp: Int = 0) :
+class FocusLayoutManager(private val ctx: Context, orientation: Int, private val anchor: Float = 0.4f, private val leadDp: Int = 0,
+                         /** Kam z první položky zpátky (▲ / ◀); null = nejbližší prvek. */
+                         private val before: (() -> View?)? = null) :
     LinearLayoutManager(ctx, orientation, false) {
 
     private var rv: RecyclerView? = null
-    /** Pozice, na kterou se právě přesouvá fokus (když ji držená šipka předběhne rozložení seznamu). */
-    private var pendingPos = -1
 
     override fun onAttachedToWindow(view: RecyclerView) { super.onAttachedToWindow(view); rv = view }
-    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null; pendingPos = -1 }
+    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null }
 
     /**
      * Pohyb fokusu po seznamu řešíme podle pozice v adaptéru, ne podle toho, co je zrovna rozložené.
@@ -108,32 +168,15 @@ class FocusLayoutManager(private val ctx: Context, orientation: Int, private val
             orientation == HORIZONTAL && direction == View.FOCUS_LEFT -> -1
             else -> return null
         }
+        if (focused === parent) return if (itemCount > 0) parent else null   // seznam se právě obnovuje, fokus hned dostane řádek
         val owner = parent.findContainingItemView(focused) ?: return null
-        val base = if (pendingPos >= 0) pendingPos else getPosition(owner)
+        val base = getPosition(owner)
         if (base == RecyclerView.NO_POSITION) return null
         val target = base + step
-        if (target < 0) { pendingPos = -1; return null }                 // za začátkem: výchozí chování (odchod ven)
+        if (target < 0) return before?.invoke()                          // za začátkem: odchod ven
         if (target >= itemCount) return owner                            // za koncem: zůstat
-        val v = findViewByPosition(target)
-        if (v != null && isViewFullyLaidOut(v)) { pendingPos = -1; return v }
-        pendingPos = target
-        scrollToPosition(target)
-        focusWhenLaidOut(parent, target, 6)
-        return owner
+        return parent.reveal(target, step > 0, orientation == VERTICAL) ?: owner
     }
-
-    /** Řádek se vytvoří až po rozložení; zkusíme to pár snímků po sobě, ať fokus nezůstane viset. */
-    private fun focusWhenLaidOut(parent: RecyclerView, target: Int, tries: Int) {
-        parent.postOnAnimation {
-            if (pendingPos != target) return@postOnAnimation          // mezitím se cíl změnil
-            val v = findViewByPosition(target)
-            if (v != null && isViewFullyLaidOut(v)) { pendingPos = -1; v.requestFocus() }
-            else if (tries > 0) focusWhenLaidOut(parent, target, tries - 1)
-            else pendingPos = -1
-        }
-    }
-
-    private fun isViewFullyLaidOut(v: View) = v.isAttachedToWindow && v.height > 0 && v.isFocusable
 
     override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
         if (!parent.isAttachedToWindow) return false
@@ -154,36 +197,39 @@ class FocusLayoutManager(private val ctx: Context, orientation: Int, private val
  */
 class FocusGridLayoutManager(ctx: Context, private val span: Int) : androidx.recyclerview.widget.GridLayoutManager(ctx, span) {
     private var rv: RecyclerView? = null
-    private var pendingPos = -1
     override fun onAttachedToWindow(view: RecyclerView) { super.onAttachedToWindow(view); rv = view }
-    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null; pendingPos = -1 }
+    override fun onDetachedFromWindow(view: RecyclerView, recycler: RecyclerView.Recycler) { super.onDetachedFromWindow(view, recycler); rv = null }
 
     override fun onInterceptFocusSearch(focused: View, direction: Int): View? {
         val parent = rv ?: return null
         val step = when (direction) { View.FOCUS_DOWN -> span; View.FOCUS_UP -> -span; else -> return null }
+        if (focused === parent) return if (itemCount > 0) parent else null
         val owner = parent.findContainingItemView(focused) ?: return null
-        val base = if (pendingPos >= 0) pendingPos else getPosition(owner)
+        val base = getPosition(owner)
         if (base == RecyclerView.NO_POSITION) return null
         var target = base + step
-        if (target < 0) { pendingPos = -1; return null }
+        if (target < 0) return null
         if (target >= itemCount) {
             // poslední řádek může být neúplný: přejít na poslední položku, je-li pod aktuálním řádkem ještě řádek
             if (base / span < (itemCount - 1) / span) target = itemCount - 1 else return owner
         }
-        val v = findViewByPosition(target)
-        if (v != null && v.isAttachedToWindow && v.height > 0 && v.isFocusable) { pendingPos = -1; return v }
-        pendingPos = target
-        scrollToPosition(target)
-        retry(parent, target, 6)
-        return owner
+        return parent.reveal(target, step > 0, vertical = true) ?: owner
     }
+}
 
-    private fun retry(parent: RecyclerView, target: Int, tries: Int) {
-        parent.postOnAnimation {
-            if (pendingPos != target) return@postOnAnimation
-            val v = findViewByPosition(target)
-            if (v != null && v.isAttachedToWindow && v.height > 0 && v.isFocusable) { pendingPos = -1; v.requestFocus() }
-            else if (tries > 0) retry(parent, target, tries - 1) else pendingPos = -1
+/**
+ * Sloupec okna (levá lišta nebo obsah), ze kterého ▲▼ nikdy neodejde. Výchozí hledání fokusu jde podle vzdálenosti,
+ * takže by z prvního řádku přeskočilo na bližší kartu lišty a ta by přepnula obrazovku.
+ * [sideways] rozhodne o ◀▶, když v tom směru uvnitř nic není (null = nechat výchozí hledání).
+ */
+class FocusPane(ctx: Context, private val sideways: (Int) -> View?) : FrameLayout(ctx) {
+    override fun focusSearch(focused: View?, direction: Int): View? {
+        focused ?: return super.focusSearch(focused, direction)
+        val inside = android.view.FocusFinder.getInstance().findNextFocus(this, focused, direction)?.takeIf { it !== focused }
+        return when (direction) {
+            View.FOCUS_UP, View.FOCUS_DOWN -> inside ?: focused
+            View.FOCUS_LEFT, View.FOCUS_RIGHT -> inside ?: sideways(direction) ?: super.focusSearch(focused, direction)
+            else -> super.focusSearch(focused, direction)
         }
     }
 }

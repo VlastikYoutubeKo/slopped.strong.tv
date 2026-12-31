@@ -175,7 +175,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         val mid = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         listTitle.setPadding(c.dp(14), c.dp(14), 0, c.dp(Sp.S)); mid.addView(listTitle)
         val frame = FrameLayout(c).apply { clipChildren = true; clipToPadding = false }
-        list.layoutManager = FocusLayoutManager(c, LinearLayoutManager.VERTICAL, 0.4f)
+        list.layoutManager = FocusLayoutManager(c, LinearLayoutManager.VERTICAL, 0.4f, before = { queryChip })   // jinak by ▲ skočilo do skupin
         list.adapter = adapter; list.itemAnimator = null; list.overScrollMode = View.OVER_SCROLL_NEVER
         list.clipChildren = true; list.clipToPadding = false
         list.setPadding(c.dp(10), c.dp(Sp.S), c.dp(10), c.dp(Sp.S))
@@ -260,7 +260,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         groupsOpen = true
         groupsPanel.visibility = View.VISIBLE
         groupsPanel.animate().translationX(0f).setDuration(if (Design.reducedMotion) 0 else 160).start()
-        railList.post { railList.focusItem(railIndex.coerceAtLeast(0)) }
+        railList.post { if (groupsOpen) railList.focusItem(railIndex.coerceAtLeast(0)) }
     }
 
     private fun closeGroups(focusGuide: Boolean = true) {
@@ -268,7 +268,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         groupsOpen = false
         main.removeCallbacks(applyRail)
         groupsPanel.animate().translationX(-act.dp(260).toFloat()).setDuration(if (Design.reducedMotion) 0 else 140).withEndAction { if (!groupsOpen) groupsPanel.visibility = View.GONE }.start()
-        if (focusGuide) timeline.focusFirst(null)
+        if (focusGuide) timeline.focusFirst(focusedKey)
     }
 
     private fun toggleModeInternal() {
@@ -276,6 +276,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         Settings.epgMode = mode
         applyMode()
         if (mode == "timeline") timeline.submit(visible)
+        optionsChip.post { optionsChip.requestFocus() }   // čipy se přesunuly do jiného záhlaví a tím ztratily fokus
     }
 
     private fun groupMenu() = act.showMenu("Skupina", null, rail.take(400).mapIndexed { i, e ->
@@ -310,6 +311,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     }
 
     override fun onLeave() {
+        enterWhenReady = false
         if (isRadio || !previewStarted) return
         previewStarted = false; pausedByUs = false
         if (Playback.item?.kind == ChannelKind.TV) Playback.stop()
@@ -320,15 +322,20 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         headerNote()
     }
 
+    /** Uživatel chtěl dovnitř, ale kanály se ještě načítaly: vstoupí se hned po načtení. */
+    private var enterWhenReady = false
+
     override fun enter(): Boolean {
+        enterWhenReady = visible.isEmpty() && (!loadedOnce || Library.sources().any { Library.state(it.id)?.phase == Library.Phase.LOADING })
+        if (enterWhenReady) return false
         if (mode == "timeline") return timeline.focusFirst(focusedKey)
-        if (visible.isNotEmpty()) return list.focusItem(0)
+        if (visible.isNotEmpty()) return list.focusItem(visible.indexOfFirst { it.key == focusedKey }.coerceAtLeast(0))
         return railList.focusItem(0)
     }
 
     override fun onBack(): Boolean {
         if (groupsOpen) { closeGroups(); return true }
-        if (list.hasFocus()) { railList.getChildAt(railIndex.coerceAtLeast(0).coerceAtMost(maxOf(0, railList.childCount - 1)))?.requestFocus(); return true }
+        if (list.hasFocus()) { railList.focusItem(railIndex.coerceAtLeast(0)); return true }
         return false
     }
 
@@ -369,6 +376,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
                 if (mode == "timeline") timeline.submit(sorted)
                 railList.post { markRail() }
                 afterSubmit()
+                if (enterWhenReady && sorted.isNotEmpty()) { enterWhenReady = false; if (act.waitsOnTab(this)) enter() }
             }
         }
     }
@@ -410,12 +418,9 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
         }
         empty.text = note ?: ""; empty.visibility = if (note == null) View.GONE else View.VISIBLE
         // Po změně výpisu se zaostřená položka (podle klíče) drží na místě, ať se nic neresetuje.
-        val key = focusedKey
-        if (key != null && list.hasFocus()) {
-            val idx = shown.indexOfFirst { it.key == key }
-            if (idx >= 0) (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx, (list.height * 0.4f).toInt() - act.dp(36))
-            list.post { list.findViewHolderForAdapterPosition(maxOf(0, idx))?.itemView?.requestFocus() }
-        } else detail.show(shown.firstOrNull())
+        // (o fokus se stará SimpleAdapter.submit)
+        if (!list.hasFocus()) detail.show(shown.firstOrNull())
+        updateChips()   // název vybrané skupiny
         headerNote()
     }
 
@@ -470,6 +475,7 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
     private fun chooseRail(pos: Int) {
         if (pos == railIndex || pos !in rail.indices) return
         railIndex = pos
+        focusedKey = null   // jiná skupina začíná od prvního kanálu
         markRail()
         recompute(false)
     }
@@ -570,6 +576,8 @@ class LiveScreen(act: MainActivity, private val kind: ChannelKind) : Screen(act)
             trail(fav)
             setOnFocusChangeListenerSafe { f -> if (f) item?.let { onRowFocus(it) } }
             setOnClickListener { item?.let { Actions.playLive(act, it, visible) } }
+            // ◀ na vybranou skupinu, ne na tu, která je zrovna vedle (zaostření skupiny ji hned vybere).
+            onKey(KeyEvent.KEYCODE_DPAD_LEFT) { railList.focusItem(railIndex.coerceAtLeast(0)) }
             onLongOk { item?.let { Actions.channelMenu(act, it) { adapter.notifyDataSetChanged(); recomputeRailCounts() } } }
         }
 

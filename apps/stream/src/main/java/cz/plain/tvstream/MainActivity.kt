@@ -76,9 +76,14 @@ class MainActivity : Activity() {
         Settings.init(this); UserData.init(this); Library.init(this); Playback.init(this)
 
         frame = FrameLayout(this).apply { background = AmbientBackground() }
-        val column = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        column.addView(buildRail(), LinearLayout.LayoutParams(dp(RAIL_DP), MATCH_PARENT))
-        content = FrameLayout(this).apply { clipChildren = false; clipToPadding = false; setPadding(0, dp(Sp.XL), 0, 0) }   // odsazení shora: obsah už nedrží horní lišta
+        val column = object : LinearLayout(this) {
+            // Ztratí-li se zaostřený prvek, Android hledá náhradu od začátku okna: ať je to aktuální karta (nic nepřepne).
+            override fun onRequestFocusInDescendants(direction: Int, r: android.graphics.Rect?) = currentTab()?.requestFocus() == true || super.onRequestFocusInDescendants(direction, r)
+        }.apply { orientation = LinearLayout.HORIZONTAL }
+        val rail = FocusPane(this) { null }.apply { clipChildren = false; clipToPadding = false; addView(buildRail(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        column.addView(rail, LinearLayout.LayoutParams(dp(RAIL_DP), MATCH_PARENT))
+        // ◀ z obsahu jde vždy na aktuální kartu, ne na tu, která je zrovna nejblíž.
+        content = FocusPane(this) { dir -> if (dir == View.FOCUS_LEFT) currentTab() else null }.apply { clipChildren = false; clipToPadding = false; setPadding(0, dp(Sp.XL), 0, 0) }   // odsazení shora: obsah už nedrží horní lišta
         column.addView(content, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
         frame.addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
@@ -113,11 +118,20 @@ class MainActivity : Activity() {
     private var focusBeforePause: View? = null
 
     override fun onResume() { super.onResume(); Playback.listeners += miniListener; updateMini(); Library.start();
-        focusBeforePause?.let { f -> main.post { if (f.isAttachedToWindow && f.visibility == View.VISIBLE && f.isFocusable) f.requestFocus() }; focusBeforePause = null }; main.post(tick); screens[current]?.onShow(); stack.lastOrNull()?.onShow() }
+        main.post(tick); screens[current]?.onShow(); stack.lastOrNull()?.onShow()
+        // Až po onShow: obrazovka mohla prvky postavit znovu (tlačítka detailu), pak si fokus najde sama.
+        focusBeforePause?.let { f -> main.post { if (!menuOpen && !refocus(f)) (stack.lastOrNull() ?: screens[current])?.enter() }; focusBeforePause = null } }
+
+    private fun refocus(v: View?) = v != null && v.isAttachedToWindow && v.isShown && v.isFocusable && v.requestFocus()
     override fun onPause() { super.onPause(); focusBeforePause = currentFocus?.takeIf { f -> tabs.none { it.view === f } }; Playback.listeners -= miniListener; main.removeCallbacks(tick); screens[current]?.onHide() }
     override fun onDestroy() { Library.listeners -= libListener; super.onDestroy() }
 
     // ---------------------------------------------------------------- levá lišta
+
+    /** Fokus čeká na kartě obrazovky [s] (uživatel do ní chtěl vstoupit dřív, než měla data). */
+    fun waitsOnTab(s: Screen) = stack.isEmpty() && !menuOpen && screens[current] === s && currentTab()?.isFocused == true
+
+    private fun currentTab(): View? = tabs.firstOrNull { it.id == current }?.view?.takeIf { it.isAttachedToWindow }
 
     private fun defineTabs() {
         fun caps(f: (Caps) -> Boolean) = Library.sources().any { s -> Library.stats.get(s.id)?.caps?.let(f) == true }
@@ -241,7 +255,11 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- zásobník detailů
 
+    /** Co mělo fokus pod každým detailem; po návratu se tam vrátí (ne na první položku). */
+    private val focusUnder = ArrayList<View?>()
+
     fun push(s: Screen) {
+        focusUnder += currentFocus?.takeIf { f -> generateSequence(f.parent) { it.parent }.any { it === content } }
         (stack.lastOrNull() ?: screens[current])?.let { it.view.visibility = View.GONE }
         stack += s
         content.addView(s.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -252,11 +270,12 @@ class MainActivity : Activity() {
 
     fun pop(restore: Boolean = true) {
         val s = stack.removeLastOrNull() ?: return
+        val back = focusUnder.removeLastOrNull()
         s.onHide(); content.removeView(s.view)
         tabs.forEach { styleTab(it) }
         val below = stack.lastOrNull() ?: screens[current]
         below?.view?.visibility = View.VISIBLE
-        if (restore) { below?.onShow(); below?.let { if (!it.enter()) tabRow.requestFocus() } }
+        if (restore) { below?.onShow(); below?.let { if (!refocus(back) && !it.enter()) currentTab()?.requestFocus() } }
     }
 
     // ---------------------------------------------------------------- překryvné menu a hlášení
