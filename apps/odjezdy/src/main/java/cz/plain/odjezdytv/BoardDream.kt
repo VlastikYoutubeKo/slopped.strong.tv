@@ -20,10 +20,13 @@ class BoardDream : DreamService() {
 
     override fun onDreamingStarted() {
         super.onDreamingStarted()
+        Updater.schedule(this)
+        Updater.visible++
         host?.resume()
     }
 
     override fun onDreamingStopped() {
+        Updater.visible--
         host?.pause()
         super.onDreamingStopped()
     }

@@ -7,3 +7,6 @@ local.properties
 !stream/src/main/**/*.png
 !docs/screenshots/*.png
 .idea/
+*.p12
+*.jks
+*.keystore

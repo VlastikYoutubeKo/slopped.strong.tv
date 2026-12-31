@@ -36,7 +36,11 @@ Release je podepsaný debug klíčem, takže jde rovnou instalovat přes adb. Pr
   10 s na snímek. Teď 60–130 ms.
 - Požadavky na `app.odjezdy.online` a `api.transitous.org` vyřizuje nativní proxy (API neposílají CORS).
   Konfigurace a offline cache se ukládají do úložiště aplikace a sdílí je aplikace i spořič.
-- Aktualizace z odjezdy-system: `scripts\sync-odjezdy-os.ps1` a pak nový build.
+- **Aktualizuje se sama.** Workflow `Odjezdy TV` každou hodinu zkontroluje vydání Odjezdy OS. Novou verzi převezme, vyzkouší v Chromu
+  (`scripts/test-board.py`), sestaví a vydá jako `odjezdy-tv-v0.5.19`. Aplikace se po dvou hodinách dívá na GitHub, ověří SHA-256
+  a nainstaluje se, když tabule není vidět, nebo mezi 3. a 5. hodinou (`Updater.kt`). Změna jen v aplikaci: zvýšit `odjezdy/revision.txt`.
+- Vydané verze podepisuje klíč z GitHub Secrets. Vlastní build má ladicí klíč, takže se s vydanou verzí navzájem neaktualizují.
+- Ruční převzetí tabule: `scripts\sync-odjezdy-os.ps1` nebo `scripts/sync-odjezdy-os.sh`, pak nový build.
 - Ovládání: OK = Enter (menu / potvrdit), Zpět = Esc / konec, ▲▼ menu, ◀▶ na tabuli = oblíbené zastávky,
   ◀▶ v krajích = stránky, Menu = motiv (T). Při hledání se otevře klávesnice Androidu, Zpět ji zavře a šipky pak vybírají.
 - Spořič: Nastavení → Systém → Ambientní režim / Spořič → „Odjezdy TV“ (na boxu už nastaveno).

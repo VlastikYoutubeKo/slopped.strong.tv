@@ -33,6 +33,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         host = BoardHost(this, emptyList()) { finish() }
+        Updater.schedule(this)
 
         // Skryté pole pro psaní názvu zastávky klávesnicí Androidu.
         input = EditText(this).apply {
@@ -63,8 +64,8 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    override fun onResume() { super.onResume(); host.resume() }
-    override fun onPause() { host.pause(); super.onPause() }
+    override fun onResume() { super.onResume(); Updater.visible++; host.resume() }
+    override fun onPause() { Updater.visible--; host.pause(); super.onPause() }
     override fun onDestroy() { host.destroy(); super.onDestroy() }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

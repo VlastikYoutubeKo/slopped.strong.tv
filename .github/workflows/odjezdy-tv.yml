@@ -1,0 +1,101 @@
+# Odjezdy TV: po každém vydání Odjezdy OS (odjezdy-online/odjezdy-system) převezme novou tabuli, vyzkouší ji, sestaví
+# APK a vydá ho. Nainstalované aplikace si ho samy stáhnou (Updater.kt).
+#   nová verze Odjezdy OS                      -> vydání odjezdy-tv-v0.5.19, samo do hodiny
+#   změna jen v aplikaci: zvýšit revision.txt  -> odjezdy-tv-v0.5.18-1
+name: Odjezdy TV
+on:
+  schedule:
+    - cron: '23 * * * *'
+  push:
+    branches: [main]
+    paths: ['apps/odjezdy/revision.txt', '.github/workflows/odjezdy-tv.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: odjezdy-tv
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.v.outputs.os }}
+      tag: ${{ steps.v.outputs.tag }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OS="$(gh api repos/odjezdy-online/odjezdy-system/releases/latest --jq .tag_name)"
+          [[ "$OS" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Nečekaná značka: $OS" >&2; exit 1; }
+          HAVE="v$(tr -d '[:space:]' < apps/odjezdy/src/main/assets/app/VERSION)"; REV="$(tr -d '[:space:]' < apps/odjezdy/revision.txt)"
+          [[ "$REV" =~ ^[0-9]{1,2}$ ]] || { echo "revision.txt musí být 0-99" >&2; exit 1; }
+          [ "$OS" = "$HAVE" ] || REV=0
+          TAG="odjezdy-tv-$OS"; [ "$REV" = 0 ] || TAG="$TAG-$REV"
+          NEW=true; if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then NEW=false; fi
+          echo "Odjezdy OS $OS, v repozitáři $HAVE, značka $TAG, vydat: $NEW"
+          { echo "os=$OS"; echo "tag=$TAG"; echo "new=$NEW"; } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OS: ${{ needs.check.outputs.os }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tabule z vydání Odjezdy OS
+        run: |
+          mkdir -p "$RUNNER_TEMP/os/app" && cd "$RUNNER_TEMP/os"
+          gh release download "$OS" -R odjezdy-online/odjezdy-system -p 'odjezdy-app.tar.gz' -p 'odjezdy-app.tar.gz.sha256'
+          sha256sum -c odjezdy-app.tar.gz.sha256
+          tar xzf odjezdy-app.tar.gz -C app
+          [ "v$(tr -d '[:space:]' < app/VERSION)" = "$OS" ]
+          cd "$GITHUB_WORKSPACE/apps"
+          OLD="v$(tr -d '[:space:]' < odjezdy/src/main/assets/app/VERSION)"
+          scripts/sync-odjezdy-os.sh "$RUNNER_TEMP/os/app"
+          [ "$OLD" = "$OS" ] || echo 0 > odjezdy/revision.txt
+      - name: Zkouška, že se tabule kreslí
+        run: python3 apps/scripts/test-board.py "$RUNNER_TEMP/tabule.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tabule
+          path: ${{ runner.temp }}/tabule.png
+          if-no-files-found: ignore
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: APK
+        env:
+          KEY_B64: ${{ secrets.ODJEZDY_KEYSTORE_B64 }}
+          ODJEZDY_KEYSTORE_PASSWORD: ${{ secrets.ODJEZDY_KEYSTORE_PASSWORD }}
+          ODJEZDY_KEYSTORE: ${{ runner.temp }}/odjezdytv.p12
+        run: |
+          [ -n "$KEY_B64" ] || { echo "Chybí podpisový klíč (Secrets)" >&2; exit 1; }
+          trap 'rm -f "$ODJEZDY_KEYSTORE"' EXIT
+          (umask 077; base64 -d <<< "$KEY_B64" > "$ODJEZDY_KEYSTORE")
+          cd apps && bash gradlew --no-daemon --no-configuration-cache :odjezdy:assembleRelease
+          cp odjezdy/build/outputs/apk/release/odjezdy-release.apk "$RUNNER_TEMP/$TAG.apk"
+          SIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$SIGNER" verify --print-certs "$RUNNER_TEMP/$TAG.apk" | grep -q 'CN=Odjezdy TV' || { echo "APK nemá vydavatelský podpis" >&2; exit 1; }
+      - name: Uložit tabuli do repozitáře
+        run: |
+          git config user.name 'github-actions[bot]'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add apps/odjezdy
+          git diff --cached --quiet || { git commit -m "Odjezdy TV: tabule z Odjezdy OS ${OS#v}"; git push; }
+      - name: Vydání
+        run: |
+          gh release create "$TAG" "$RUNNER_TEMP/$TAG.apk" --target "$(git rev-parse HEAD)" --title "Odjezdy TV ${TAG#odjezdy-tv-v}" \
+            --notes "Tabule z [Odjezdy OS ${OS#v}](https://github.com/odjezdy-online/odjezdy-system/releases/tag/$OS). Nainstalovaná aplikace se aktualizuje sama. Poprvé: \`adb install $TAG.apk\`."

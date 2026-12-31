@@ -185,7 +185,7 @@
   const VERSION = (Native.readText('app/VERSION') || '').trim() || 'android';
   stubs['/app/updater.js'] = {
     UPDATE_DIR: '/var/lib/odjezdy/app',
-    pick: () => null,                       // na Androidu se kód nikdy nestahuje ani nepřepisuje
+    pick: () => null,                       // tabule se na Androidu mění jen s celou aplikací (Updater.kt)
     versionOf: () => VERSION,
     check: async () => null,
     install: async () => { throw new Error('Aktualizace jde přes novou verzi aplikace'); },
