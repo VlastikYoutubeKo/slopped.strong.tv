@@ -17,6 +17,7 @@ const system = require('./system');
 const themeUtil = require('./themes/_util');
 const displays = require('./displays');
 const filter = require('./filter');
+const alertmatch = require('./alertmatch');
 
 // An accepted update lives in /var/lib/odjezdy/app; if it is newer than this copy, run that one instead.
 if (!process.argv.includes('--png') && !process.env.ODJEZDY_NO_UPDATE) {
@@ -992,27 +993,27 @@ async function refreshAlerts() {
   if (isTransitous()) return; // alerts arrive together with the stop times
   const list = await getJson('/api/alerts');
   const name = norm(state.cfg.stop.name);
-  const lines = new Set(state.deps.map((d) => String(d.line)));
   const clean = (s) => s.replace(/\s+/g, ' ').trim();
+  const own = (a, test) => [...alertmatch.linesOf(a, state.deps)].some(test); // only lines of the alert's own system
   // stop-level notices -> footer marquee
   state.alerts = list.filter(alertActive).filter((a) =>
     (a.stops || []).some((s) => norm(s) === name || name.includes(norm(s))) ||
-    (a.provider === 'PID' && (a.lines || []).some((l) => lines.has(String(l))))
+    (a.provider === 'PID' && own(a, (l) => (a.lines || []).map(String).includes(l)))
   ).map(noteAlert);
   state.alerts = [...new Set([...state.alerts, ...(state.v2Alerts || [])])].slice(0, 6); // + alerts from /api/v2
   // line-level notices -> second (small-font) row under that departure.
   // Matched via a.lines, or by the line being named in the title — only for codes like "X12"
   // (letter+digit), plain numbers/letters would give false hits ("nástupiště B", "do 18. 10.").
-  const providers = new Set(state.deps.map((d) => d.provider));
-  const byLine = new Map();
+  const byLine = new Map(); // "provider|line" -> notice
   for (const a of list) {
-    if (!providers.has(a.provider)) continue;
     const now = Date.now();
     if (a.validFrom && new Date(a.validFrom).getTime() > now) continue;
     if (a.validTo && new Date(a.validTo).getTime() < now) continue;
-    for (const l of lines) {
+    for (const d of state.deps) {
+      const l = String(d.line), key = `${d.provider}|${l}`;
+      if (byLine.has(key)) continue;
       const named = /[A-Z]/i.test(l) && /\d/.test(l) && new RegExp(`(^|[^\\w])${l.replace(/[^\w]/g, '')}([^\\w]|$)`).test(a.title);
-      if (!byLine.has(l) && ((a.lines || []).map(String).includes(l) || named)) byLine.set(l, alertNotice(a));
+      if (((a.lines || []).map(String).includes(l) || named) && alertmatch.concerns(a, d, state.deps)) byLine.set(key, alertNotice(a));
     }
   }
   state.lineAlerts = byLine;
@@ -1060,7 +1061,7 @@ function depNotice(d) {
   const parts = [];
   let color = C.AMBER;
   if (d.cancelled) { parts.push('spoj odpadá'); color = C.RED; }
-  const alert = state.lineAlerts?.get(String(d.line));
+  const alert = state.lineAlerts?.get(`${d.provider}|${d.line}`) || state.lineAlerts?.get(String(d.line));
   if (alert) parts.push(typeof alert === 'string' ? 'upozornění: ' + alert : `${alert.kind}: ${alert.text}`);
   else if (d.provider === 'PID' && /^X/i.test(String(d.line))) parts.push('náhradní doprava');
   return parts.length ? { text: parts.join(' · '), color } : null;

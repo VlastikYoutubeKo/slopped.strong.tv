@@ -12,8 +12,8 @@ android {
         applicationId = "cz.plain.odjezdytv"
         minSdk = 30 // WindowInsets.Type.ime()
         targetSdk = 34 // box běží na Androidu 14
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {

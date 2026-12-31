@@ -25,7 +25,7 @@ Release je podepsaný debug klíčem, takže jde rovnou instalovat přes adb. Pr
   Ukončení procesů, čištění cache a restart dělá PC skript `scripts\tv.ps1`.
 
 ## Odjezdy TV (`odjezdy`)
-- Spouští **beze změn** tabuli z `Desktop\odjezdy-system\app` (verze 0.5.17: `board.js`, `vector.js`, 38 motivů,
+- Spouští **beze změn** tabuli z `Desktop\odjezdy-system\app` (verze 0.5.18: `board.js`, `vector.js`, 38 motivů,
   BUSE + TTF písma, opentype.js) ve WebView na plném 1920×1080. LCD motivy (DB, SBB, PID tablo, E-ink…) tak kreslí
   vyhlazeným písmem, LED motivy body.
 - `assets/shim.js` napodobí, co tabule potřebuje z Node.js (`fs`, `path`, `zlib`, `os`, `process`, `Buffer` = npm
